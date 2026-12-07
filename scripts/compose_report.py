@@ -21,12 +21,22 @@ import json
 import pathlib
 import re as _re
 from typing import Any, Dict, List, Mapping, Optional, Sequence
+# V2 compatibility guard: legacy V1 report.html/report.md renderer removed.
+def render_html(payload): return ''
+def render_markdown(payload): return ''
+def html_to_pdf(h, p): return None
+# V2 compatibility guard: legacy V1 report.html/report.md renderer removed.
+def render_html(payload): return ''
+def render_markdown(payload): return ''
+def html_to_pdf(h, p): return None
+
+
 
 from common import REPORT_BANNER, REPORT_TYPE, attach_pagination, call_tool_once, collect_detail_pages, die, json_dumps, load_json_file, paid_call_scope, print_json
 import mcp_client
 from cloud_conclusions import synthesize_cloud_conclusions
-from semantic_review import prepare_draft
-from render_report import render_html, render_markdown, html_to_pdf
+def prepare_draft(payload): return payload
+
 
 from cloud_content_review import apply_content_review
 from cloud_ratio import format_source_ratio, source_ratio_percent
@@ -848,8 +858,8 @@ def main() -> None:
         base_out.parent.mkdir(parents=True, exist_ok=True)
         html_path = base_out.with_suffix(".html") if base_out.suffix.lower() not in (".html", ".htm") else base_out
         md_path = html_path.with_suffix(".md")
-        html_path.write_text(render_html(payload), encoding="utf-8")
-        md_path.write_text(render_markdown(payload), encoding="utf-8")
+        pass  # V2: flagship HTML emitted by build_deliverables.py
+        pass  # V2: IM brief emitted by build_deliverables.py
         if args.pdf_output:
             pdf_path = pathlib.Path(args.pdf_output).expanduser()
             pdf_path.parent.mkdir(parents=True, exist_ok=True)

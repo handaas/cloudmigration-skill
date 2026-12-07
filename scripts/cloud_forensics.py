@@ -114,14 +114,14 @@ def analyze_cloud_forensics(
         tags = list(cross_probe.get("tech_tags") or [])
         cross_rows.append({
             "核验维度": "IT/云/算力采购与拟在建项目交叉印证",
-            "来源MCP": "bidding-mcp-server",
+            "来源MCP": "云迁与招采专项数据",
             "核查结果": f"招投标样本 {tot_bids} 条中命中云/IT/安全类 {it_bids} 条；拟在建项目 {planned} 条",
             "关注级别": "中关注" if it_bids >= 2 or planned >= 1 else "提示参考",
         })
         if tags:
             cross_rows.append({
                 "核验维度": "企业产品技术标签与云架构匹配",
-                "来源MCP": "enterprise-operation-mcp-server",
+                "来源MCP": "云迁与招采专项数据",
                 "核查结果": f"识别经营技术标签：{'、'.join(tags[:5])}",
                 "关注级别": "提示参考",
             })
@@ -130,7 +130,7 @@ def analyze_cloud_forensics(
                 "layer": "L4-跨源IT投资",
                 "title": "云/信息化招采动向与现有云足迹交叉印证",
                 "risk_level": "中关注" if it_bids >= 2 else "提示参考",
-                "evidence": f"穿透 bidding-mcp-server 检出云/算力/信息化相关招采记录 {it_bids} 条（占样本 {tot_bids} 条）。",
+                "evidence": f"穿透 云迁与招采专项数据 检出云/算力/信息化相关招采记录 {it_bids} 条（占样本 {tot_bids} 条）。",
                 "action": "结合现有云厂商覆盖结构，识别云迁移扩容、信创替代或安全合规采购商机。",
             })
 
