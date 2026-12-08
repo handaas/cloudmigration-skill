@@ -336,7 +336,7 @@ def build_caliber(subject: Mapping[str, Any]) -> Dict[str, Any]:
     size = subject.get("domain_page_size")
     page_note = ""
     if total is not None or returned is not None:
-        page_note = f"备案域名上游总量 {total if total is not None else '未返回'}"
+        page_note = f"备案域名公开记录总量 {total if total is not None else '未返回'}"
         if pages is not None:
             page_note += f"，遍历 {pages} 页"
         page_note += f"，归纳 {returned if returned is not None else 0} 条"
@@ -507,19 +507,19 @@ def build_core_analysis(assets: Any, domain: Any) -> Dict[str, Any]:
     sections = [
         {"key": "cloud_assets_overview", "title": "云资产概况", "kind": "kv"},
         {"key": "spend_dist", "title": "云支出占比", "kind": "table",
-         "note": "逐条保留上游百分数；各行未证明互斥，不求和、不重分配或归一化至 100%",
+         "note": "逐条保留公开登记百分数；各行未证明互斥，不求和、不重分配或归一化至 100%",
          "columns": [("云厂商", "云厂商"), ("支出占比", "支出占比")]},
-        {"key": "vendor_dist", "title": "云服务厂商记录", "kind": "bar", "note": "上游返回的云服务厂商去重记录",
+        {"key": "vendor_dist", "title": "云服务厂商记录", "kind": "bar", "note": "公开登记记录中的云服务厂商去重结果",
          "chart": {"name": "云厂商", "value": "覆盖服务数", "orient": "v"},
          "columns": [("云厂商", "云厂商"), ("覆盖服务数", "覆盖服务数")]},
         {"key": "domain_year_trend", "title": "备案年度趋势", "kind": "line", "note": "按备案审核年度统计新增域名数量",
          "chart": {"x": "年份", "y": "数量", "area": True},
          "columns": [("年份", "年份"), ("数量", "数量")]},
-        {"key": "capability_dist", "title": "海外服务器字段", "kind": "pie", "note": "仅展示上游 hasOverseasCloudService 字段",
+        {"key": "capability_dist", "title": "海外服务器字段", "kind": "pie", "note": "仅展示公开登记海外服务器标识字段",
          "chart": {"name": "能力状态", "value": "数量", "donut": True},
          "columns": [("能力状态", "能力状态"), ("数量", "数量")]},
         {"key": "domain_records", "title": "备案域名明细", "kind": "table",
-         "note": (f"上游总量 {domain_total} 条，本次归纳 {len(domain_rows)} 条"
+         "note": (f"公开记录总量 {domain_total} 条，本次归纳 {len(domain_rows)} 条"
                   if domain_total is not None else f"上游未返回总量，本次归纳 {len(domain_rows)} 条"),
          "columns": [("网址", "网址"), ("网站备案号", "网站备案号"), ("审核时间", "审核时间"), ("是否官网", "是否官网")]},
     ]
@@ -559,15 +559,15 @@ def build_insights(subject: Mapping[str, Any], core: Mapping[str, Any], metrics:
         if label in metric_map:
             insights.append({
                 "feature": feature,
-                "evidence": f"上游返回{label}为 {metric_map[label]}。",
-                "interpretation": "该值仅按上游字段展示，不能单独推断技术架构、业务规模、安全风险或监管状态。",
+                "evidence": f"公开登记记录显示{label}为 {metric_map[label]}。",
+                "interpretation": "该值仅按披露字段展示，不能单独推断技术架构、业务规模、安全风险或监管状态。",
             })
     vendor_rows = core.get("vendor_dist") or []
     if vendor_rows:
         names = "、".join(_text(r.get("云厂商")) for r in vendor_rows if r.get("云厂商"))
         insights.append({
             "feature": "云服务厂商记录",
-            "evidence": f"上游返回 {len(vendor_rows)} 个去重厂商记录：{names}。",
+            "evidence": f"公开登记记录包含 {len(vendor_rows)} 个去重厂商记录：{names}。",
             "interpretation": "厂商记录数量不代表容灾能力、议价能力或运维复杂度。",
         })
     spend_rows = core.get("spend_dist") or []
@@ -575,7 +575,7 @@ def build_insights(subject: Mapping[str, Any], core: Mapping[str, Any], metrics:
         evidence = "、".join(f"{r.get('云厂商')} {r.get('支出占比')}" for r in spend_rows)
         insights.append({
             "feature": "云支出占比记录",
-            "evidence": f"上游返回：{evidence}。",
+            "evidence": f"公开登记记录：{evidence}。",
             "interpretation": "占比仅描述该字段口径，不推断厂商依赖、锁定风险或议价能力。",
         })
     cap_rows = core.get("capability_dist") or []
@@ -612,7 +612,7 @@ def build_abstract(subject: Mapping[str, Any], core: Mapping[str, Any], metrics:
     if metrics:
         kv = "、".join(f"{m['label']} {m['value']}" for m in metrics[:5])
         parts.append(f"关键指标包括：{kv}。")
-    parts.append("报告仅对上游返回的云资产字段、备案域名总量与已获取样本作结构化展示，不作技术实践、安全或监管判断。")
+    parts.append("报告仅对公开登记记录的云资产字段、备案域名总量与已获取样本作结构化展示，不作技术实践、安全或监管判断。")
     return "".join(parts)
 
 
@@ -797,7 +797,8 @@ def build_payload(
         "extended_enabled": bool(include_extended),
         "deep_probe_enabled": bool(deep_probe),
     }
-    return attach_pagination(report, {"备案域名": domain})
+    report = attach_pagination(report, {"备案域名": domain})
+    return synthesize_cloud_conclusions(report)
 
 
 # --------------------------------------------------------------------------- #
@@ -815,8 +816,8 @@ def main() -> None:
     parser.add_argument("--report-output", help="同时输出 HTML 报告（.html）与 Markdown 报告（.md）")
     parser.add_argument("--pdf-output", help="额外输出 PDF 报告（.pdf）；需要 Playwright + Chromium")
     parser.add_argument("--basic-only", action="store_true", help="仅调用基础云资产与域名工具，不探测 IP/SSL/APP/技术指标扩展接口（交付物中直接隐藏扩展板块）")
-    parser.add_argument("--probe-top", type=int, default=10, help="L4跨招投标IT投入与经营技术标签穿透上限（默认10）")
-    parser.add_argument("--no-deep-probe", action="store_true", help="关闭L4跨招投标与技术标签印证（交付物中直接隐藏L4板块）")
+    parser.add_argument("--probe-top", type=int, default=10, help="IT招采投入与技术标签关联核对上限（默认10）")
+    parser.add_argument("--no-deep-probe", action="store_true", help="关闭IT招采与技术标签关联核对（交付物自动省略对应板块）")
     parser.add_argument("--no-deliverables", action="store_true", help="跳过生成云资产 Excel 与拓扑看板 HTML")
     args = parser.parse_args()
 

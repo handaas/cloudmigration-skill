@@ -135,7 +135,7 @@ def render_cloud_topology_html(payload: Mapping[str, Any]) -> str:
             )
             c_tbl = f'<div class="panel-title" style="margin-top:14px;">IT/云采购与技术标签交叉印证</div><table><thead><tr><th>核验维度</th><th>数据来源</th><th>核查结果</th><th>关注级别</th></tr></thead><tbody>{c_tr}</tbody></table>'
         forensics_html = (
-            '<div class="card"><div class="panel-title">单云锁定风险与数字基建穿透研判</div>'
+            '<div class="card"><div class="panel-title">单云锁定风险与数字基建研判</div>'
             f'<table><thead><tr><th>层级</th><th>研判主题</th><th>关注级别</th><th>客观事实依据</th><th>架构建议</th></tr></thead><tbody>{f_tr}</tbody></table>'
             f'{c_tbl}</div>'
         )

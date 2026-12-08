@@ -105,7 +105,7 @@ def _pagination_gate(report: Mapping[str, Any]) -> Dict[str, Any]:
 
 def _detail_conf(sample_n: int, gate: Mapping[str, Any], *, is_stats: bool = False, is_l4: bool = False) -> Tuple[str, float]:
     if is_l4:
-        return "高置信(跨源核验)", 1.0
+        return "高置信(多维交叉核对)", 1.0
     if is_stats:
         return "高置信(全量统计)", 0.95
     trunc = gate.get("truncated") or []
@@ -113,7 +113,7 @@ def _detail_conf(sample_n: int, gate: Mapping[str, Any], *, is_stats: bool = Fal
         return f"中置信(样本{sample_n}条)", 0.85
     if trunc and sample_n > 0:
         lbl, f, t = trunc[0]
-        return f"样本观察({f}/{t}条，建议--max-pages 5)", 0.68
+        return f"样本观察({f}/{t}条，可扩样复核)", 0.68
     if sample_n > 0:
         return f"样本观察(样本{sample_n}条)", 0.72
     return "线索观察(待补采)", 0.60
@@ -216,7 +216,7 @@ def _apply_conclusions(
             extra_bits.append(consolidated_limit_note)
         if gate["small_truncated"]:
             lbl, f, t = gate["truncated"][0]
-            gate_txt = f"采样边界提示：{lbl}当前仅采集 {f}/{t} 条，明细级规律标注为「样本观察」，如需全量统计请使用 --max-pages 5 或更高预算。"
+            gate_txt = f"采样边界提示：{lbl}当前仅采集 {f}/{t} 条，明细级规律标注为「样本观察」，如需全量统计可扩大分页采样范围复核。"
             if "采样边界提示" not in str(caliber.get("limit") or ""):
                 extra_bits.append(gate_txt)
         if extra_bits:
@@ -232,21 +232,36 @@ def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
     gate = _pagination_gate(report)
     out: List[Dict[str, Any]] = []
 
+    mmap = {str(m.get("label") or ""): str(m.get("value") or "-") for m in (report.get("metrics") or []) if isinstance(m, Mapping)}
+    dom_cnt = mmap.get("有效域名数") or mmap.get("备案域名数") or "-"
+    sub_cnt = mmap.get("子域名数") or "-"
+    tier_v = mmap.get("上云资产等级") or "-"
+    if dom_cnt != "-" or tier_v != "-":
+        conf, cs = _detail_conf(len(ca.get("domain_rows") or []), gate, is_stats=True)
+        latest_y = mmap.get("最新备案年份") or "-"
+        out.append(_mk(
+            "核心发现", conf, cs, "云上资产规模与域名底座",
+            f"企业有效域名 {dom_cnt} 个、子域名 {sub_cnt} 个，上云资产规模等级「{tier_v}」（备案域名 {mmap.get('备案域名数', '-')} 条，最新备案年份 {latest_y}）",
+            f"公网IP {len(ca.get('ip_rows') or [])} 条 / APP {len(ca.get('app_rows') or [])} 款 / SSL证书 {len(ca.get('ssl_rows') or [])} 条",
+            "结合域名备案增量与云资产规模评估该企业年度云资源预算与安全运维服务需求",
+        ))
+
     spends = list(ca.get("spend_rows") or [])
     if spends:
         conf, cs = _detail_conf(len(spends), gate, is_stats=True)
         sp_txt = "、".join(f"{s['vendor']}({s['ratio_display']})" for s in spends[:4])
         out.append(_mk(
-            "核心发现", conf, cs, "L3云厂商支出结构(原值精度)",
+            "核心发现", conf, cs, "云厂商支出结构与替代机会",
             f"已接入 {len(spends)} 家云厂商，支出分布：{sp_txt}",
             f"公网IP {len(ca.get('ip_rows') or [])} 条 / APP {len(ca.get('app_rows') or [])} 款 / SSL {len(ca.get('ssl_rows') or [])} 条",
-            "针对单云锁定风险或多云成本优化切入，提出架构迁移与灾备降本方案",
+            "针对单云集中度偏高或多云成本优化切入，提出架构迁移、安全加固与灾备降本方案",
         ))
 
     for fd in (f.get("findings") or [])[:3]:
         conf, cs = _detail_conf(0, gate, is_stats=True)
+        layer_clean = str(fd.get("layer") or "云架构与运维评估").replace("L3", "").replace("L4", "").strip()
         out.append(_mk(
-            str(fd.get("risk_level") or "核心发现"), conf, cs, str(fd.get("layer") or "L3云架构风险"),
+            str(fd.get("risk_level") or "核心发现"), conf, cs, layer_clean,
             str(fd.get("title") or "-"),
             str(fd.get("evidence") or "-"),
             str(fd.get("action") or "围绕云安全加固、SSL证书治理及多云容灾推进技术交流"),
@@ -255,10 +270,10 @@ def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
     for cv in (f.get("cross_verifications") or [])[:2]:
         conf, cs = _detail_conf(0, gate, is_l4=True)
         out.append(_mk(
-            str(cv.get("关注级别") or "提示参考"), conf, cs, f"L4{cv.get('核验维度', '跨源核验')}",
+            str(cv.get("关注级别") or "提示参考"), conf, cs, f"{cv.get('核验维度', '关联业务核对')}",
             str(cv.get("核查结果") or "-"),
-            f"来源：{cv.get('来源MCP', '-')}",
-            "结合 IT 招聘与招采标讯锁定云迁移预算窗口与关键决策人",
+            "结合公开 IT 招聘与招投标记录交叉核对",
+            "结合 IT 招聘与招采标讯锁定云迁移预算窗口与技术对接部门",
         ))
     return out
 

@@ -223,15 +223,15 @@ def _normalize_vendors(report: Dict[str, Any]) -> None:
                 section["kind"] = "table"
                 section.pop("chart", None)
                 section["columns"] = [("云厂商", "云厂商"), ("支出占比", "支出占比")]
-                section["note"] = "按上游百分数逐条展示；仅规范化厂商显示名，各行未证明互斥，不合并、不求和、不删除记录，也不归一化至 100%；显式百分比原样保留"
+                section["note"] = "按公开登记百分数逐条展示；仅规范化厂商显示名，各行未证明互斥，不合并、不求和、不删除记录，也不归一化至 100%；显式百分比原样保留"
             elif section.get("key") == "vendor_dist":
                 section["title"] = "云服务厂商标签"
                 section["kind"] = "table"
-                section["note"] = "上游厂商标签仅做显示名规范化，保留原始写法；别名写法数量不是业务记录数，不作数量排名。海外/其他为上游未具名归类，不计入厂商数"
+                section["note"] = "公开登记厂商标签仅做显示名规范化，保留原始写法；别名写法数量不是业务记录数，不作数量排名。海外/其他为上游未具名归类，不计入厂商数"
                 section.pop("chart", None)
                 section["columns"] = [("云厂商", "云厂商"), ("原始标签", "原始标签")]
             elif section.get("key") == "capability_dist":
-                section["note"] = "仅展示上游返回的海外服务器标识（是/否），不代表跨境业务能力"
+                section["note"] = "仅展示公开登记记录中的海外服务器标识（是/否），不代表跨境业务能力"
 
 
 def _fix_metrics(report: Dict[str, Any]) -> None:
@@ -257,8 +257,8 @@ def _rebuild_insights(report: Dict[str, Any]) -> List[Dict[str, Any]]:
         if label in metrics:
             insights.append({
                 "feature": feature,
-                "evidence": f"上游返回{label}为 {metrics[label]}。",
-                "interpretation": "该值仅按上游字段展示，不能单独推断技术架构、业务规模、安全风险或监管状态。",
+                "evidence": f"公开登记记录显示{label}为 {metrics[label]}。",
+                "interpretation": "该值仅按披露字段展示，不能单独推断技术架构、业务规模、安全风险或监管状态。",
             })
 
     vendors = [r for r in (core.get("vendor_dist") or []) if isinstance(r, dict) and r.get("云厂商")]
@@ -277,7 +277,7 @@ def _rebuild_insights(report: Dict[str, Any]) -> List[Dict[str, Any]]:
     if spend:
         insights.append({
             "feature": "云支出占比记录",
-            "evidence": "上游返回：" + "、".join(f"{r['云厂商']} {r.get('支出占比')}" for r in spend) + "。",
+            "evidence": "公开登记记录：" + "、".join(f"{r['云厂商']} {r.get('支出占比')}" for r in spend) + "。",
             "interpretation": "占比仅描述该字段口径，不推断厂商依赖、锁定风险或议价能力；厂商显示名仅做别名规范化，各条占比记录逐条保留，不合并、不求和、不重算。",
         })
 
@@ -285,7 +285,7 @@ def _rebuild_insights(report: Dict[str, Any]) -> List[Dict[str, Any]]:
     if kv.get("海外服务器") not in (None, "", "-"):
         insights.append({
             "feature": "海外服务器标识",
-            "evidence": f"上游返回海外服务器标识为“{kv['海外服务器']}”。",
+            "evidence": f"公开登记记录海外服务器标识为“{kv['海外服务器']}”。",
             "interpretation": "该布尔字段不证明海外用户、跨境业务或服务能力。",
         })
 
@@ -298,7 +298,7 @@ def _rebuild_insights(report: Dict[str, Any]) -> List[Dict[str, Any]]:
         if returned is not None:
             scope = f"当前返回 {returned} 条"
             if total is not None and _text(total) != _text(returned):
-                scope += f"（上游总量 {total}）"
+                scope += f"（公开记录总量 {total}）"
             scope += "中："
         insights.append({
             "feature": "备案年度记录",

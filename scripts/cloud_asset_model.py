@@ -183,7 +183,7 @@ def build_cloud_asset_model(payload: Mapping[str, Any], *, dry_run: bool = False
     ]
 
     disclosures: List[str] = [
-        "云厂商支出占比严格保留上游原始精度（不做四舍五入或补零）；域名明细受分页预算上限约束，超出部分已在 pagination 中披露。",
+        "云厂商支出占比严格保留公开登记原始精度（不做四舍五入或补零）；域名明细受分页预算上限约束，超出部分已在 pagination 中披露。",
     ]
     pag = ds.get("pagination") or {}
     if isinstance(pag, Mapping):

@@ -1,75 +1,78 @@
 ---
 name: cloudmigration-skill
 description: >-
-  基于公开企业大数据 MCP 的 V2 高质量决策交付 Skill：企业上云消费与 IT 技术栈分析。
-  产出单一旗舰双态 HTML（浏览器交互看板 + 原生 A4 出版级打印/PDF 导出）、领域原生 Office 台账/文档（.xlsx/.docx/.pptx）、IM 决策速报与结构化 data.json。
-  触发词：上云分析、云消费、IT技术栈、云厂商占比、域名IP、SSL证书、数字化架构。
+  基于公开域名备案、云厂商使用占比、公网 IP、SSL 证书与移动应用资产数据的企业上云与 IT 技术栈分析工具，支持单云依赖排查、证书效期预警、公网暴露面盘点及 IT 招采关联核对。
+  输出交互式 HTML 拓扑看板（支持 A4 打印与 PDF 导出）、多工作表 Excel 云资产台账、Markdown 摘要速报与结构化 data.json。
+  触发词：上云分析、云迁移、云厂商占比、IT技术栈、域名ICP备案、SSL证书、公网资产、多云架构。
 ---
 
-# 企业上云消费与 IT 技术栈分析（`cloudmigration-skill` V2 高质量交付物架构）
+# 企业上云消费与 IT 技术栈分析（cloudmigration-skill）
 
-> **核心理念**：彻底抛弃旧版 A4 灰条纹八股模板与“草稿黄条 + 二次审校”仪式，采用**单一旗舰双态 HTML（交互看板 + 原生 A4 打印/PDF）+ 领域原生 Office + IM 决策速报 + 结构化 `data.json`**，确保在 Antigravity、WorkBuddy、Claude Code、Codex、Cursor 等任意智能体上交付同等高水准成品。
+基于企业公开云厂商使用记录、域名 ICP 备案、SSL/TLS 证书、公网 IP 与移动 App 资产，结合按需关联的 IT 招投标信息，梳理目标企业的公网云架构特征与潜在技术合作切入点。
 
-## 一、分析前需求澄清（有歧义时触发）
+## 1. 适用业务场景
 
-若用户仅提供企业名或宽泛需求（分析范围、可选穿透维度或分页预算尚不明确），调用 MCP 前先发一轮轻量澄清表单（每题首项内置 `(推荐)` 猜想；用户已明确需求则直接跳过）：
+- **云服务售前与多云拓展**：识别目标企业当前使用的公有云厂商及公开消费占比，判断是否存在单云集中依赖，辅助评估多云容灾或迁移切入窗口。
+- **数字资产与安全暴露面盘点**：汇总备案域名、解析公网 IP、移动 App 清单与 SSL 证书到期时间，排查临期或已过期证书等公网运维隐患。
+- **IT 数字化预算交叉核对**：结合目标企业近期 IT/云服务/信创招投标记录与技术标签，验证其数字化建设方向。
 
-1. **分析深度与穿透范围（多选，未选即在交付物中彻底隐藏零空壳）**：`核心指标与全维画像（推荐）` / `L4 深度关联核验（单一专属 MCP 内化工具，推荐）` / `导出出版级 A4 PDF`
-2. **明细采样分页预算（单选）**：`快速 1 页（默认初筛，--max-pages 1）` / `标准 5 页（推荐，兼顾规律与成本，--max-pages 5）` / `深度 20 页（全量深挖，--max-pages 20）`
-
-## 二、跨智能体 V2 标准三步闭环（强制执行）
-
-无论在何种宿主智能体中运行，均须通过内置脚本完成交付，**严禁跳过脚本手写简版交付物**（任意工作目录均可用 `python3 <SKILL_DIR>/scripts/...` 执行）：
-
-### Step 1：MCP 采集、第一步数据清洗与领域建模（`collect_data.py`）
+## 2. 支持的查询模式与命令参数示例
 
 ```bash
-# 采集清洗并落盘 data.json（加 --build 可跳过 Step 2 一键直出成品；--dry-run 离线样例验通）
+# 默认全维采集（含 SSL 证书、IP/App 扩展资产与 IT 招采核对）并一键生成交付物
 python3 <SKILL_DIR>/scripts/collect_data.py \
   --enterprise "<企业全称>" \
   --max-pages 1 \
-  --output <输出目录>/data.json
+  --output-dir <输出目录> \
+  --build
+
+# 同步导出 A4 PDF
+python3 <SKILL_DIR>/scripts/collect_data.py \
+  --enterprise "<企业全称>" \
+  --max-pages 3 \
+  --output-dir <输出目录> \
+  --build --pdf
+
+# 可选参数：
+#   --basic-only       仅采集基础云消费占比与备案域名（跳过 SSL/IP/App 扩展资产）
+#   --no-deep-probe    关闭 IT 招采投入与技术标签关联核对
+#   --probe-top N      控制关联核对上限（默认 10）
+
+# 离线样例验证（不消耗接口额度）
+python3 <SKILL_DIR>/scripts/collect_data.py \
+  --enterprise "示例科技有限公司" \
+  --dry-run \
+  --output-dir <输出目录> \
+  --build
 ```
 
-- **MCP 回数第一步自动清洗**：去重、日期/金额格式归一、异常噪声标记与隔离，透明沉淀「数据问题发现以及处理方式」。
-- **按需直隐**：传入 `--no-deep-probe` 等裁剪参数时，对应看板卡片、Excel Sheet 与速报章节彻底隐藏，零空壳。
-
-### Step 2：宿主 AI 深度推理增强（推荐，非阻塞）
-
-阅读 `<输出目录>/data.json` 后，宿主 AI 可发挥综合推理能力编写 `<输出目录>/ai_insights.json`（可选）：
-
-```json
-{
-  "executive_highlights": [
-    {"tone": "navy", "tag": "核心研判", "title": "精炼标题", "body": "含具体量化事实与业务判断"},
-    {"tone": "warn", "tag": "重点关注", "title": "风险或边界提示", "body": "客观列出关键异常与核查要点"},
-    {"tone": "ok", "tag": "行动建议", "title": "优先落地抓手", "body": "明确下一步商务或核验动作"}
-  ]
-}
-```
-
-> 若跳过 Step 2，不传 `--insights` 也能由内置领域模型直出完整高质成品，**绝不显示“草稿黄条”**。
-
-### Step 3：一键编译全套 V2 交付物 + 质量门禁（`build_deliverables.py`）
+已有 `data.json` 时可单独编译与复检：
 
 ```bash
-python3 <SKILL_DIR>/scripts/build_deliverables.py \
-  --input <输出目录>/data.json \
-  --insights <输出目录>/ai_insights.json \
-  --output-dir <输出目录> \
-  [--pdf]
+python3 <SKILL_DIR>/scripts/build_deliverables.py --input <输出目录>/data.json --output-dir <输出目录> [--pdf]
+python3 <SKILL_DIR>/scripts/verify_gate.py --dir <输出目录>
 ```
 
-自动产出以下 V2 成品并执行 `verify_gate.py` 质检（返回 `"ok": true` 后才可交付）：
-1. **单一旗舰双态 HTML**：顶部 2×2「核心决策研判摘要」+ 7 类结论性关键词语义高亮 + Bento 正式三段「口径与边界」+「数据问题发现以及处理方式」+ 领域专属可视化画布 + 离线首屏 SVG + 术语注释；原生支持 `@media print` 出版级 A4 打印与 `--pdf` 同源 PDF 导出。
-2. **领域原生 Office 文件**：CRM/核查 Excel（`.xlsx`）及该域专属 Word（`.docx`）或 PPTX（`.pptx`）。
-3. **IM 决策速报（`上云技术栈速报_<主体>.md`）**：企微/飞书群聊直发，关键词重点加粗。
-4. **结构化数据包（`data.json`）**：保留完整清洗数据与 `quality_report`。
+## 3. 交付物清单及用途
 
-## 三、质量、文案与安全铁律
+| 文件名 | 用途 |
+| --- | --- |
+| `云资产拓扑与IT技术栈看板_<主体>.html` | 离线交互式 HTML 看板，展示云厂商分布、域名/SSL/IP/App 资产与架构风险核对，支持 A4 打印 |
+| `云资产与技术栈台账_<主体>.xlsx` | 5 工作表 Excel 台账（含 `云资产总览`、`云厂商与消费结构`、`域名ICP与SSL台账`（或 `备案域名ICP台账`）、`IP与APP技术栈清单`、`架构风险与关联核对`（或 `云架构深度研判`）） |
+| `上云技术栈速报_<主体>.md` | 适合团队同步的 Markdown 摘要速报 |
+| `data.json` | 清洗后的结构化云资产数据与 `quality_report` |
+| `云资产拓扑与IT技术栈看板_<主体>.pdf` | 传入 `--pdf` 时导出的 A4 PDF |
 
-1. **正式口径与零甩锅**：口径直接列明「数据范围 / 参考依据 / 需要注意的点」；清洗统一命名为「数据问题发现以及处理方式」。严禁出现 `不能据此推断总体`、`明细含未完整采集的来源`、`MCP 回数质检与清洗`、`数据草稿`、`严禁将样本金额`。
-2. **数值原精度与空值**：所有占比、持股与金额保留上游原始精度；`-` 表未披露，`0` 表真实为零。
-3. **凭证与预算安全**：仅读取本 Skill 专属 `CLOUDMIGRATION_MCP_URL` / `CLOUDMIGRATION_MCP_TOKEN`（未设则自动回退本地 stdio），绝不打印任何密钥或签名。
+## 4. 数据口径与边界
 
-详见 `references/deliverable-spec.md` 与 `references/mcp-tools-reference.md`（若存在）。
+- **公网可观测边界**：仅覆盖公网可观测的云资产、ICP 备案域名与公开解析记录；企业内部私有云、离线生产系统及未备案内部应用不在范围内，需通过技术交流核实。
+- **占比原精度保留**：云厂商支出占比严格保留公开登记原始精度，各行未证明互斥时不强行求和或归一化至 100%。
+- **空值约定**：`-` 表示未披露，`0` 表示确认为零。
+
+## 5. 运行依赖与配置说明
+
+- **运行环境**：Python 3.10+、Node.js（预渲染离线 SVG 图表）；导出 PDF 需 Chromium 或 Playwright。执行 `pip install -r cloudmigration-skill/requirements.txt` 安装依赖。
+- **服务配置**：远程模式配置专属环境变量 `CLOUDMIGRATION_MCP_URL` 与 `CLOUDMIGRATION_MCP_TOKEN`；未配置时自动连接本地 `handaas-mcp-server/cloudmigration-mcp-server/server/mcp_server.py`。
+- **凭证安全**：令牌仅通过受控环境变量或客户端密钥设置注入，切勿提交到 Git 仓库、写入 URL 或打印到日志中。
+
+详见 [交付物规范](references/deliverable-spec.md) 与 [接口参考](references/mcp-tools-reference.md)。

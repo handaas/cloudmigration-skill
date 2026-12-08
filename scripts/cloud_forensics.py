@@ -46,15 +46,15 @@ def analyze_cloud_forensics(
         raw_disp = str(top_s.get("ratio_display") or "-")
         if top_val >= 75.0 or len(spend_rows) == 1:
             findings.append({
-                "layer": "L3-单云锁定",
+                "layer": "单云锁定",
                 "title": "单一云厂商支出集中度偏高（多云容灾关注）",
                 "risk_level": "中关注" if top_val >= 85.0 else "提示参考",
-                "evidence": f"主力云厂商「{top_s.get('vendor', '-')}」上游原始支出占比 {raw_disp}（涉及披露厂商 {len(spend_rows)} 家）。",
+                "evidence": f"主力云厂商「{top_s.get('vendor', '-')}」公开登记原始支出占比 {raw_disp}（涉及披露厂商 {len(spend_rows)} 家）。",
                 "action": "评估核心业务跨可用区/多云容灾与 FinOps 议价策略，降低单一云厂商故障或涨价影响。",
             })
     elif len(vendor_rows) == 1:
         findings.append({
-            "layer": "L3-单云依赖",
+            "layer": "单云依赖",
             "title": "仅检出单一云厂商覆盖痕迹",
             "risk_level": "提示参考",
             "evidence": f"当前仅识别 1 家云服务厂商「{vendor_rows[0].get('vendor', '-')}」。",
@@ -70,7 +70,7 @@ def analyze_cloud_forensics(
     if audit_years:
         latest_y = max(audit_years)
         findings.append({
-            "layer": "L3-数字触点节奏",
+            "layer": "数字触点节奏",
             "title": "备案域名更新与数字资产活跃度",
             "risk_level": "提示参考",
             "evidence": f"当前页域名样本 {len(domain_rows)} 条，最近备案审核年份为 {latest_y} 年（跨 {min(audit_years)}–{latest_y} 年）。",
@@ -90,7 +90,7 @@ def analyze_cloud_forensics(
                 exp_ssl += 1
         if exp_ssl > 0:
             findings.append({
-                "layer": "L3-证书安全",
+                "layer": "证书安全",
                 "title": "SSL/TLS 证书已过期或 30 天内到期",
                 "risk_level": "高关注",
                 "evidence": f"扩展证书链核验检出 {exp_ssl}/{len(ssl_rows)} 项证书已过期或 30 天内到期。",
@@ -98,7 +98,7 @@ def analyze_cloud_forensics(
             })
         if len(ip_rows) >= 5 or len(app_rows) >= 3:
             findings.append({
-                "layer": "L3-公网暴露面",
+                "layer": "公网暴露面",
                 "title": "公网 IP 与移动应用暴露面规模提示",
                 "risk_level": "提示参考",
                 "evidence": f"扩展资产共识别公网 IP {len(ip_rows)} 条、移动 APP {len(app_rows)} 款。",
@@ -127,7 +127,7 @@ def analyze_cloud_forensics(
             })
         if it_bids > 0:
             findings.append({
-                "layer": "L4-跨源IT投资",
+                "layer": "IT投资关联核对",
                 "title": "云/信息化招采动向与现有云足迹交叉印证",
                 "risk_level": "中关注" if it_bids >= 2 else "提示参考",
                 "evidence": f"穿透 云迁与招采专项数据 检出云/算力/信息化相关招采记录 {it_bids} 条（占样本 {tot_bids} 条）。",
@@ -136,7 +136,7 @@ def analyze_cloud_forensics(
 
     if not findings:
         findings.append({
-            "layer": "L3-基线核查",
+            "layer": "基线核查",
             "title": "云资产与备案域名基线复核",
             "risk_level": "提示参考",
             "evidence": f"当前识别备案域名样本 {len(domain_rows)} 条、云厂商维度 {len(vendor_rows)} 项，未检出显著单云锁定或过期异常。",
@@ -150,6 +150,6 @@ def analyze_cloud_forensics(
         "cross_verifications": cross_rows,
         "summary_kpis": [
             {"label": "云厂商覆盖数", "value": f"{len(vendor_rows)} 家", "hint": "当前口径识别的公有云服务厂商数"},
-            {"label": "深度研判信号", "value": f"{len(findings)} 项", "hint": "L3单云锁定/资产活跃度" + (" + L4跨源IT招采印证" if deep_probe_enabled else "")},
+            {"label": "深度研判信号", "value": f"{len(findings)} 项", "hint": "单云锁定/资产活跃度" + (" + IT招采交叉印证" if deep_probe_enabled else "")},
         ],
     }

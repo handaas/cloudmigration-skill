@@ -17,7 +17,7 @@ DOMAIN_REF_BASIS = '公开域名 ICP 备案与 IP 归属、云厂商使用占比
 BRIEF_PREFIX = '上云技术栈速报'
 LAYOUT_MODE = 'standard'
 
-DOMAIN_GLOSSARY: List[Tuple[str, str]] = [('云厂商消费占比（原精度）', '展示企业公有云/混合云厂商分布结构，严格保留上游原始比例精度，识别单云锁定或多云灾备架构。'), ('单云锁定与迁云窗口', '当核心业务高度集中于单一云商且伴随大额 IT 扩容招标时，代表潜在的多云容灾或替代切入机会。'), ('SSL 证书链效期预警', '扫描公开站点 SSL 证书到期时间与签发机构，识别已过期或临期证书暴露的安全运维短板。'), ('公网 IP 与资产暴露面', '聚合备案域名解析的公网 IP 与移动 App 矩阵，刻画企业数字化触点规模与安全防护面。'), ('L4 IT 招投标印证', '结合企业近期 IT/云服务/信创招标公告，验证其数字化预算方向与国产化替代节奏。'), ('私有云与内网边界', '仅覆盖公网可观测云资产与备案系统，企业内网私有云及离线生产系统需结合技术交流确认。')]
+DOMAIN_GLOSSARY: List[Tuple[str, str]] = [('云厂商消费占比（原精度）', '展示企业公有云/混合云厂商分布结构，严格保留公开登记原始比例精度，识别单云锁定或多云灾备架构。'), ('单云锁定与迁云窗口', '当核心业务高度集中于单一云商且伴随大额 IT 扩容招标时，代表潜在的多云容灾或替代切入机会。'), ('SSL 证书链效期预警', '扫描公开站点 SSL 证书到期时间与签发机构，识别已过期或临期证书暴露的安全运维短板。'), ('公网 IP 与资产暴露面', '聚合备案域名解析的公网 IP 与移动 App 矩阵，刻画企业数字化触点规模与安全防护面。'), ('IT 招投标交叉印证', '结合企业近期 IT/云服务/信创招标公告，验证其数字化预算方向与国产化替代节奏。'), ('私有云与内网边界', '仅覆盖公网可观测云资产与备案系统，企业内网私有云及离线生产系统需结合技术交流确认。')]
 
 _LEGACY_COPY_REPLACEMENTS: Tuple[Tuple[str, str], ...] = (
     (
@@ -53,9 +53,13 @@ def _esc(val: Any) -> str:
 
 
 _MCP_JARGON_PATTERNS: Tuple[Tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\btrademark-(?:mcp(?:-server)?|公开数据源)\b", re.I), "公开商标记录"),
+    (re.compile(r"\bpatent-(?:mcp(?:-server)?|公开数据源)\b", re.I), "公开专利记录"),
+    (re.compile(r"\bqualification-(?:mcp(?:-server)?|公开数据源)\b", re.I), "公开资质记录"),
     (re.compile(r"\b[a-z]+(?:-[a-z]+)*-mcp-server(?:（[^）]*）)?", re.I), "专项公开数据服务"),
-    (re.compile(r"高置信\(单\s*MCP\s*内化核验\)", re.I), "高置信(多维交叉核验)"),
-    (re.compile(r"高置信\(单\s*MCP\s*内化穿透\)", re.I), "高置信(深度穿透核验)"),
+    (re.compile(r"\b[a-z]+(?:-[a-z]+)*-公开数据源\b", re.I), "公开数据记录"),
+    (re.compile(r"高置信\(单\s*MCP\s*内化核验\)", re.I), "高置信(多维交叉核对)"),
+    (re.compile(r"高置信\(单\s*MCP\s*内化穿透\)", re.I), "高置信(关联记录核对)"),
     (re.compile(r"(?:单\s*MCP\s*内化|单\s*MCP)", re.I), "专项数据"),
     (re.compile(r"MCP\s*首步(?:数据)?质检(?:清洗)?(?:与十域完整性)?", re.I), "首步数据核查"),
     (re.compile(r"MCP\s*实采", re.I), "公开数据实采"),
@@ -132,7 +136,7 @@ _HL_PATTERN = re.compile(
     r"人工核实|原件核验|现场验厂|补充核查|签署CP|提前续证|专利FTO|供应商入库|技术标前置对接|联合体投标|备选二供|降本替代|精准破冰|扩样复核|重点跟进|对标突破"
     r")"
     r"|(?P<num>"
-    r"(?:CR\d|P[012](?:/P[012])?|L[1-4](?:\s*[–-]\s*L?[1-4])?|T[1-4]|Q[1-4]|Top\s*\d+)(?:\s*[≈约]\s*\d+(?:\.\d+)?%?)?"
+    r"(?<![A-Za-z0-9-])(?:CR\d|P[012](?:/P[012])?|L[1-4](?:\s*[–-]\s*L?[1-4])?|T[1-4]|Q[1-4]|Top\s*\d+)(?![A-Za-z0-9:])(?:\s*[≈约]\s*\d+(?:\.\d+)?%?)?"
     r"|\d{4}-\d{2}-\d{2}(?:\s*[至–-]\s*\d{4}-\d{2}-\d{2})?"
     r"|\d{4}\s*[–-]\s*\d{4}"
     r"|\d{4}\s*年"
@@ -281,7 +285,7 @@ def _extract_caliber(payload: Mapping[str, Any]) -> Dict[str, Any]:
             if isinstance(v, Mapping):
                 got = v.get("rows_scanned") or v.get("fetched") or 0
                 tot = v.get("upstream_total") or v.get("total")
-                pag_bits.append(f"{k}（当前 {got} 条 / 上游总量 {tot if tot is not None else '-'} 条）")
+                pag_bits.append(f"{k}（当前 {got} 条 / 公开记录总量 {tot if tot is not None else '-'} 条）")
         if pag_bits:
             scope = scope.rstrip("。") + "；明细覆盖：" + "、".join(pag_bits) + "。"
 
@@ -520,7 +524,7 @@ def _render_top_v2_blocks(payload: Mapping[str, Any]) -> Tuple[str, str]:
         '<section class="exec-strip" id="v2-exec">'
         '<div class="exec-strip-head">'
         '<span class="exec-strip-pill">核心决策研判摘要</span>'
-        f'<span class="exec-strip-meta">数据生成日期：{_esc(gen_at)} ｜ {"AI 深度研判增强" if ai_on else "多因子领域模型直出"}</span>'
+        f'<span class="exec-strip-meta">数据生成日期：{_esc(gen_at)} ｜ {"补充研判结论" if ai_on else "多维规则模型汇总"}</span>'
         '</div>'
         f'<div class="exec-grid">{ec_html}</div>'
         '</section>'
@@ -585,7 +589,7 @@ def _render_top_v2_blocks(payload: Mapping[str, Any]) -> Tuple[str, str]:
         '</div><span class="v2-badge">阅读说明与术语表</span></div>'
         f'<div class="bv-gloss-grid">{gloss_items}</div>'
         '</section>'
-        f'<footer class="v2-print-footer">{_esc(target)} · {_esc(DOMAIN_NAME)}（V2 旗舰出版级打印视图） · 生成日期 {_esc(gen_at)}</footer>'
+        f'<footer class="v2-print-footer">{_esc(target)} · {_esc(DOMAIN_NAME)} · 生成时间 {_esc(gen_at)}</footer>'
     )
     return exec_html + cal_html + issues_html, bottom_html
 
@@ -705,7 +709,7 @@ def render_domain_brief_md(payload: Mapping[str, Any]) -> str:
     lines.extend([
         "",
         "---",
-        f"注：完整交互式筛选看板、矢量图表与可编辑 Office 台账请查看同目录 `.html` 旗舰看板、`.pdf` 与 `.xlsx`/`.docx`/`.pptx` 文件（生成日期：{str(ds.get('generated_at') or '')[:10] or '-'}）。",
+        f"注：完整交互式筛选看板、图表与可编辑表格请查看同目录 `.html`、`.pdf` 与 `.xlsx`/`.docx`/`.pptx` 文件（生成时间：{str(ds.get('generated_at') or '')[:10] or '-'}）。",
     ])
     return "\n".join(lines).rstrip() + "\n"
 

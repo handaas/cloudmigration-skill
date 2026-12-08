@@ -119,7 +119,7 @@ def build_cloud_workbook(payload: Mapping[str, Any], output_path: str | pathlib.
 
     # Sheet 2: 云厂商与消费结构
     ws2 = wb.create_sheet("云厂商与消费结构")
-    r2 = _banner(ws2, 3, f"{model['subject_name']} · 云服务厂商覆盖与支出占比（原始精度）", "比例按上游原始返回展示，不人为补零或四舍五入")
+    r2 = _banner(ws2, 3, f"{model['subject_name']} · 云服务厂商覆盖与支出占比（原始精度）", "比例按公开登记记录原值展示，不人为补零或四舍五入")
     ws2.cell(r2, 1, "云厂商支出占比").font = _SEC_FONT
     r2 = _table(ws2, r2 + 1, ["云厂商", "支出占比(原样)", "数值参考(%)"], [[s["vendor"], s["ratio_display"], s["ratio_num"]] for s in model["spend_rows"]], [26, 22, 18], empty_msg="未返回云支出占比分布。")
     ws2.cell(r2, 1, "云厂商覆盖广度与海外能力").font = _SEC_FONT
@@ -154,7 +154,7 @@ def build_cloud_workbook(payload: Mapping[str, Any], output_path: str | pathlib.
     findings = [f for f in (forensics.get("findings") or []) if isinstance(f, Mapping)]
     cross_rows = [c for c in (forensics.get("cross_verifications") or []) if isinstance(c, Mapping)] if deep_on else []
     if findings or cross_rows:
-        ws5 = wb.create_sheet("架构风险与跨源核验" if deep_on else "云架构深度研判")
+        ws5 = wb.create_sheet("架构风险与关联核对" if deep_on else "云架构深度研判")
         r5 = _banner(ws5, 5, f"{model['subject_name']} · 单云锁定与IT基建穿透", "基于原始精度云支出与备案域名评估架构风险" + ("，并联动招采/技术标签核验" if deep_on else ""))
         ws5.cell(r5, 1, "核心架构与安全研判信号").font = _SEC_FONT
         r5 = _table(
