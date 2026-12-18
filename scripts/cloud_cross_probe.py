@@ -1,24 +1,48 @@
 #!/usr/bin/env python3
-"""Cross-MCP L4 probe for cloudmigration-skill (IT/cloud bidding & tech tags alignment)."""
+"""IT/cloud bidding & planned-project alignment probe for cloudmigration-skill (single-MCP closed loop)."""
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import datetime as dt
 import json
 import os
+import pathlib
+import re
+import sys
 import threading
 import time
-import pathlib
-import sys
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence
+
+from mcp_server_wrapper import local_stdio_env
 
 # 单 MCP 闭环配置：生产环境严格仅连接当前 Skill 专属 MCP 服务（cloudmigration-mcp-server）；
 # 仅在研发测试阶段显式设置 HANDAAS_ALLOW_EXPERIMENTAL_CROSS_MCP=1 时才允许跨源实验探查。
 OWN_ENV_PREFIX = 'CLOUDMIGRATION'
 OWN_SERVER_DIR = 'cloudmigration-mcp-server'
 SINGLE_MCP_ONLY = True
-OWN_ALLOWED_TOOLS = frozenset(['cloudmigration_bidding_info', 'cloudmigration_cloud_assets', 'cloudmigration_domain_info', 'cloudmigration_enterprise_app_list', 'cloudmigration_enterprise_ip_list', 'cloudmigration_fuzzy_search', 'cloudmigration_planned_projects', 'cloudmigration_ssl_cert_chain', 'cloudmigration_website_tech_metrics'])
+OWN_ALLOWED_TOOLS = frozenset([
+    'cloudmigration_bidding_info',
+    'cloudmigration_cloud_assets',
+    'cloudmigration_domain_info',
+    'cloudmigration_enterprise_app_list',
+    'cloudmigration_enterprise_ip_list',
+    'cloudmigration_fuzzy_search',
+    'cloudmigration_planned_projects',
+    'cloudmigration_ssl_cert_chain',
+    'cloudmigration_website_tech_metrics',
+])
 PRUNED_TOOLS = frozenset(['operation_insight_product_tags'])
+
+_IT_BID_KEYWORDS = (
+    "云", "算力", "服务器", "数据中心", "机房", "信创", "国产化", "信息化", "数字化",
+    "数字基座", "网络安全", "信息安全", "安全", "软件", "系统", "平台", "大模型",
+    "人工智能", "AI", "存储", "数据库", "网络", "运维", "容灾", "带宽", "专线", "IDC", "CDN",
+)
+_PLANNED_IT_KEYWORDS = (
+    "云", "算力", "芯片", "大模型", "人工智能", "AI", "超融合", "数据中心", "机房",
+    "安全", "监测", "算法", "软件", "系统", "平台", "服务器", "研发", "机器人", "国产化", "信创",
+)
 
 
 def _allow_experimental_cross_mcp() -> bool:
@@ -87,13 +111,9 @@ def _get_connection(domain: str = "own") -> Optional[Dict[str, str]]:
     return _get_experimental_connection(domain)
 
 
-def _resolve_wrapper_path() -> Optional[pathlib.Path]:
-    here = pathlib.Path(__file__).resolve()
-    for base in (here.parents[1], here.parents[2] if len(here.parents) > 2 else here.parents[1]):
-        cand = base / "assets" / "mcp_server_wrapper.py"
-        if cand.is_file():
-            return cand
-    return None
+def _resolve_wrapper_path() -> pathlib.Path:
+    return pathlib.Path(__file__).resolve().parent / "mcp_server_wrapper.py"
+
 
 def _sys_exec() -> str:
     py = os.environ.get("HANDAAS_MCP_PYTHON", "").strip()
@@ -147,6 +167,79 @@ def _first_list(raw: Any) -> List[Any]:
             if isinstance(r.get(k), list):
                 return r[k]
     return []
+
+
+def _total_of(raw: Any) -> Any:
+    result = _as_res(raw)
+    return result.get("total") if isinstance(result, Mapping) else None
+
+
+def _norm_date(val: Any) -> str:
+    if val in (None, "", "-"):
+        return "-"
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        ts = float(val)
+        if ts > 1e12:
+            ts /= 1000.0
+        if ts > 1e8:
+            try:
+                return dt.datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
+            except (OSError, OverflowError, ValueError):
+                return "-"
+    s = str(val).strip()
+    m = re.search(r"(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})", s)
+    if m:
+        return f"{int(m.group(1)):04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+    return s[:16]
+
+
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _clean_title(val: Any) -> str:
+    txt = _HTML_TAG_RE.sub("", str(val or ""))
+    return " ".join(txt.split())
+
+
+def _fmt_region(reg: Any) -> str:
+    if isinstance(reg, Mapping):
+        parts: List[str] = []
+        for k in ("province", "city", "district"):
+            v = str(reg.get(k) or "").strip()
+            if not v:
+                continue
+            if parts and (v == parts[-1] or v.startswith(parts[-1]) or parts[-1].startswith(v)):
+                if len(v) > len(parts[-1]):
+                    parts[-1] = v
+                continue
+            parts.append(v)
+        return "".join(parts) or "-"
+    s = str(reg or "").strip()
+    return s or "-"
+
+
+def _fmt_amount_wan(val: Any) -> str:
+    if val in (None, "", "-"):
+        return "-"
+    try:
+        v = float(str(val).replace(",", "").strip())
+        if v <= 0:
+            return "-"
+        if v >= 10000:
+            return f"{v / 10000:.2f} 亿元"
+        if v == int(v):
+            return f"{int(v):,} 万元"
+        return f"{v:,.2f} 万元"
+    except (TypeError, ValueError):
+        return str(val).strip() or "-"
+
+
+def _extract_approval_org(content: Any) -> str:
+    txt = " ".join(str(content or "").split())
+    if not txt:
+        return "-"
+    m = re.search(r"([\u4e00-\u9fff]{2,18}(?:经发局|发改委|发改局|工信局|经信局|政务服务局|审批局|管委会|大数据局))", txt)
+    return m.group(1) if m else "-"
 
 
 DEFAULT_PRODUCT_QPS = 5.0
@@ -254,8 +347,8 @@ async def _call_domain(domain: str, calls: List[tuple[str, str, Dict[str, Any]]]
                 from mcp.client.stdio import StdioServerParameters, stdio_client
                 wp = _resolve_wrapper_path()
                 sp = pathlib.Path(conn["server_path"])
-                args = [str(wp), str(sp)] if wp else [str(sp), "stdio"]
-                params = StdioServerParameters(command=_sys_exec(), args=args, cwd=str(sp.parent.parent))
+                args = [str(wp), str(sp)]
+                params = StdioServerParameters(command=_sys_exec(), args=args, cwd=str(sp.parent.parent), env=local_stdio_env())
                 r, w = await stack.enter_async_context(stdio_client(params))
             sess = await stack.enter_async_context(ClientSession(r, w))
             await sess.initialize()
@@ -272,40 +365,174 @@ async def _call_domain(domain: str, calls: List[tuple[str, str, Dict[str, Any]]]
     return out
 
 
-async def _probe_async(enterprise: str) -> Dict[str, Any]:
-    b_res, o_res = await asyncio.gather(
-        _call_domain("bidding", [
-            ("bidding", "cloudmigration_bidding_info", {"matchKeyword": enterprise, "keywordType": "name", "pageIndex": 1, "pageSize": 15}),
-            ("planned", "cloudmigration_planned_projects", {"matchKeyword": enterprise, "keywordType": "name", "pageIndex": 1, "pageSize": 10}),
-        ]),
-        _call_domain("enterprise-operation", [
-            ("tags", "operation_insight_product_tags", {"matchKeyword": enterprise, "keywordType": "name"}),
-        ]),
-        return_exceptions=True,
+async def _call_paginated_own(
+    tool: str,
+    base_args: Dict[str, Any],
+    *,
+    page_size: int = 50,
+    max_pages: int = 20,
+) -> Dict[str, Any]:
+    """Use the same session pool, call accounting and page checks as the base report."""
+    from common import call_tool_once, collect_detail_pages
+    import mcp_client
+
+    if tool not in OWN_ALLOWED_TOOLS:
+        raise ValueError("未注册的上云查询")
+
+    def query(name: str, params: Dict[str, Any]) -> Any:
+        return call_tool_once(mcp_client.call_tool, name, params)
+
+    return await asyncio.to_thread(
+        collect_detail_pages, query, tool, {**base_args, "pageSize": min(50, max(1, int(page_size)))},
+        get_rows=_first_list, get_total=_total_of,
+        is_error=lambda raw: isinstance(raw, dict) and bool(
+            raw.get("isError") or raw.get("_error") or raw.get("error") or raw.get("success") is False
+        ),
+        max_pages=max_pages, continue_without_total=True,
     )
-    b_res = b_res if isinstance(b_res, dict) else {}
-    o_res = o_res if isinstance(o_res, dict) else {}
-    bids = _first_list(b_res.get("bidding"))
-    it_bids = [
-        b for b in bids
-        if isinstance(b, dict) and any(k in str(b.get("title") or "") for k in ("云", "算力", "服务器", "数据中心", "信创", "信息化", "数字化", "安全", "网络", "软件", "系统"))
-    ]
-    planned = _first_list(b_res.get("planned"))
-    tags_raw = _as_res(o_res.get("tags"))
-    tag_list = tags_raw if isinstance(tags_raw, list) else (tags_raw.get("productTagList") or tags_raw.get("resultList") or [] if isinstance(tags_raw, dict) else [])
+
+
+async def _probe_async(enterprise: str, *, max_pages: int = 20, probe_top: int = 20) -> Dict[str, Any]:
+    page_cap = max(1, min(20, int(max_pages or probe_top or 20)))
+    base_kw = {"matchKeyword": enterprise, "keywordType": "name"}
+    bid_data, plan_data = await asyncio.gather(
+        _call_paginated_own("cloudmigration_bidding_info", base_kw, page_size=50, max_pages=page_cap),
+        _call_paginated_own("cloudmigration_planned_projects", base_kw, page_size=50, max_pages=page_cap),
+    )
+    bids, planned = bid_data["resultList"], plan_data["resultList"]
+    bid_info, plan_info = bid_data["_pagination"], plan_data["_pagination"]
+
+    # Deduplicate bids by biddingId or (date, title)
+    seen_bids: set[str] = set()
+    it_bid_records: List[Dict[str, Any]] = []
+    it_buy_count = 0
+    it_win_count = 0
+    it_cand_count = 0
+    it_other_count = 0
+    ent_stem = re.sub(r"(?:股份有限公司|有限责任公司|有限公司|集团|股份)$", "", enterprise.strip())
+
+    for b in bids:
+        if not isinstance(b, Mapping):
+            continue
+        bid_id = str(b.get("biddingId") or "").strip()
+        title = _clean_title(b.get("title"))
+        dt_str = _norm_date(b.get("publishDate"))
+        dedup_k = bid_id or f"{dt_str}|{title}"
+        if dedup_k in seen_bids:
+            continue
+        seen_bids.add(dedup_k)
+
+        subjects = [str(x).strip() for x in (b.get("subjectMatterList") or []) if str(x).strip()] if isinstance(b.get("subjectMatterList"), list) else []
+        haystack = f"{title} {' '.join(subjects)}"
+        matched = [k for k in _IT_BID_KEYWORDS if k in haystack]
+        raw_role = str(b.get("role") or "").strip()
+        is_buy = ("招标" in raw_role or "采购" in raw_role)
+        # Keep ALL self-procurement (招标) bids even if title doesn't explicitly contain IT keyword, or IT-matched bids across all roles
+        if not matched and not is_buy:
+            continue
+        if is_buy:
+            role_label = "招标（自采）"
+            it_buy_count += 1
+            counterparty_list = b.get("winningBidderList")
+        elif "中标" in raw_role:
+            role_label = "中标（对外交付）"
+            it_win_count += 1
+            counterparty_list = b.get("purchasingBidderList")
+        elif "候选" in raw_role:
+            role_label = "中标候选（对外交付）"
+            it_cand_count += 1
+            counterparty_list = b.get("purchasingBidderList")
+        else:
+            role_label = raw_role or "其他角色"
+            it_other_count += 1
+            counterparty_list = b.get("purchasingBidderList") or b.get("winningBidderList")
+
+        cp_name = "-"
+        if isinstance(counterparty_list, list):
+            for cp in counterparty_list:
+                cand = str(cp.get("name") or "").strip() if isinstance(cp, Mapping) else ""
+                if cand and (not ent_stem or ent_stem not in cand):
+                    cp_name = cand
+                    break
+        it_bid_records.append({
+            "title": title or "-",
+            "date": dt_str,
+            "role": role_label,
+            "raw_role": raw_role or "-",
+            "info_type": str(b.get("infoType") or "-").strip() or "-",
+            "amount": _fmt_amount_wan(b.get("projectAmount")),
+            "region": _fmt_region(b.get("projectRegion")),
+            "counterparty": cp_name,
+            "subjects": "、".join(subjects[:3]) if subjects else "-",
+            "matched_keywords": "、".join(matched[:4]) if matched else ("企业自采招标" if is_buy else "-"),
+        })
+    # Sort buy (招标) first, then newest date descending
+    it_bid_records.sort(key=lambda r: (1 if r["role"].startswith("招标") else 0, r["date"] if r["date"] != "-" else ""), reverse=True)
+
+    # Deduplicate planned projects by ppId or (approval_time, title)
+    seen_plans: set[str] = set()
+    planned_records: List[Dict[str, Any]] = []
+    planned_it_count = 0
+    for p in planned:
+        if not isinstance(p, Mapping):
+            continue
+        pid = str(p.get("ppId") or "").strip()
+        title = _clean_title(p.get("ppTitle"))
+        if not title:
+            continue
+        appr = _norm_date(p.get("ppApprovalTime") or p.get("ppPublishTime"))
+        pk = pid or f"{appr}|{title}"
+        if pk in seen_plans:
+            continue
+        seen_plans.add(pk)
+        devs = [str(x).strip() for x in (p.get("deviceList") or []) if str(x).strip()] if isinstance(p.get("deviceList"), list) else []
+        content = " ".join(str(p.get("ppContent") or "").split())
+        is_it = any(k in f"{title} {' '.join(devs)}" for k in _PLANNED_IT_KEYWORDS)
+        if is_it:
+            planned_it_count += 1
+        planned_records.append({
+            "title": title,
+            "approval_time": appr,
+            "publish_time": _norm_date(p.get("ppPublishTime")),
+            "region": _fmt_region(p.get("ppRegion")),
+            "devices": "、".join(devs[:6]) if devs else "-",
+            "approval_org": _extract_approval_org(content),
+            "is_it_related": is_it,
+        })
+    planned_records.sort(key=lambda r: (r["approval_time"] if r["approval_time"] != "-" else ""), reverse=True)
+
+    # Retain ALL self-procurement bids + up to 120 most recent IT delivery bids for compact rendering,
+    # while keeping exact total counts across all scanned pages!
+    buy_rows = [r for r in it_bid_records if r["role"].startswith("招标")]
+    non_buy_rows = [r for r in it_bid_records if not r["role"].startswith("招标")]
+    kept_bids = buy_rows + non_buy_rows[:120]
+
     return {
-        "probed": bool(bids or planned or tag_list),
-        "it_bid_count": len(it_bids),
-        "total_bid_samples": len(bids),
-        "planned_count": len(planned),
-        "tech_tags": [str(x.get("tag") or x.get("name") or x) for x in tag_list[:6] if x],
+        "probed": True,
+        "pagination": {"上云招投标": bid_info, "拟建项目": plan_info},
+        "it_bid_count": len(it_bid_records),
+        "it_buy_count": it_buy_count,
+        "it_win_count": it_win_count,
+        "it_cand_count": it_cand_count,
+        "it_other_count": it_other_count,
+        "it_delivery_count": it_win_count + it_cand_count,
+        "total_bid_samples": len(seen_bids),
+        "total_bid_upstream": bid_info["upstream_total"],
+        "bid_pages_fetched": bid_info["pages_succeeded"],
+        "planned_count": len(planned_records),
+        "planned_it_count": planned_it_count,
+        "planned_total_upstream": plan_info["upstream_total"],
+        "planned_pages_fetched": plan_info["pages_succeeded"],
+        "it_bid_records": kept_bids,
+        "planned_records": planned_records,
+        "tech_tags": [],
     }
 
 
-def probe_cloud_cross(enterprise: str) -> Dict[str, Any]:
+def probe_cloud_cross(enterprise: str, *, max_pages: int = 20, probe_top: int = 20) -> Dict[str, Any]:
     if not enterprise or enterprise == "-":
         return {"probed": False}
     try:
-        return asyncio.run(_probe_async(enterprise))
+        return asyncio.run(_probe_async(enterprise, max_pages=max_pages, probe_top=probe_top))
     except Exception:
         return {"probed": False}

@@ -54,32 +54,55 @@ __all__ = ["CHART_OPTIONS_JS", "embed_static_charts"]
 
 CHART_OPTIONS_JS = r"""function handaasChartOption(spec){
   if(!spec || ['line','bar','pie','gauge','radar'].indexOf(spec.type)<0){return null;}
-  var PALETTE=['#0b5ca8','#0284c7','#0b3768','#d97706','#059669','#dc2626','#7c3aed','#db2777','#0891b2','#65a30d'];
+  var PALETTE=['#0b3768','#0284c7','#0f766e','#d97706','#7c3aed','#dc2626','#0891b2','#4f46e5','#65a30d','#64748b'];
   var FONTS="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif";
-  var opt={animation:false,color:PALETTE,tooltip:{trigger: spec.type==='pie'?'item':'axis'},textStyle:{fontFamily:FONTS,fontSize:12,color:'#334155'},grid:{left:48,right:24,top:30,bottom:40},legend:{top:0,textStyle:{fontSize:11}}};
+  var unit=spec.unit||'';
+  var vLabels=Array.isArray(spec.valueLabels)?spec.valueLabels:null;
+  var opt={animation:false,color:PALETTE,tooltip:{trigger: spec.type==='pie'?'item':'axis'},textStyle:{fontFamily:FONTS,fontSize:12,color:'#334155'},grid:{left:48,right:28,top:28,bottom:36},legend:{top:0,textStyle:{fontSize:11}}};
   if(spec.type==='line'){
-    opt.xAxis={type:'category',data:spec.x,axisLabel:{fontSize:11,interval:0,rotate: spec.x && spec.x.length>6?35:0}};
-    opt.yAxis={type:'value'};
-    opt.series=spec.series.map(function(s){return{name:s.name,type:'line',smooth:true,areaStyle: spec.area?{opacity:0.18}:undefined,stack: spec.stack?s.name:undefined,data:s.data,label:{show:true,position:'top',fontSize:11}};});
+    opt.xAxis={type:'category',data:spec.x,axisLabel:{fontSize:11,interval:0,rotate: spec.x && spec.x.length>7?30:0}};
+    opt.yAxis={type:'value',minInterval:1,splitLine:{lineStyle:{color:'#e2e8f0',type:'dashed'}}};
+    opt.series=spec.series.map(function(s){return{name:s.name,type:'line',smooth:true,symbol:'circle',symbolSize:7,lineStyle:{width:2.5},areaStyle: spec.area?{opacity:0.16}:undefined,stack: spec.stack?s.name:undefined,data:s.data,label:{show:true,position:'top',fontSize:11,color:'#0f172a'}};});
     if(spec.stack){opt.tooltip={trigger:'axis'};}
   }else if(spec.type==='bar'){
     var horiz=spec.orient==='h';
-    var cats=spec.names, vals=spec.values;
-    if(horiz){opt.yAxis={type:'category',data:cats,axisLabel:{fontSize:11}};opt.xAxis={type:'value'};opt.grid={left:120,right:30,top:20,bottom:30};}
-    else{opt.xAxis={type:'category',data:cats,axisLabel:{fontSize:11,interval:0,rotate: cats&&cats.length>6?35:0}};opt.yAxis={type:'value'};}
-    opt.series=[{type:'bar',data:vals,itemStyle:{color:PALETTE[0]},label:{show:true,position: horiz?'right':'top',fontSize:11},barMaxWidth:42}];
-    opt.tooltip={trigger:'axis',axisPointer:{type:'shadow'}};
+    var cats=spec.names||[], vals=spec.values||[], cols=Array.isArray(spec.colors)?spec.colors:null;
+    var barData=vals.map(function(v,idx){
+      var item={value:v};
+      if(cols && cols[idx]){item.itemStyle={color:cols[idx],borderRadius: horiz?[0,4,4,0]:[4,4,0,0]};}
+      else{item.itemStyle={color:PALETTE[0],borderRadius: horiz?[0,4,4,0]:[4,4,0,0]};}
+      return item;
+    });
+    if(horiz){
+      opt.yAxis={type:'category',data:cats,inverse:true,axisLabel:{fontSize:11.5,color:'#1e293b',width:108,overflow:'truncate'},axisLine:{lineStyle:{color:'#cbd5e1'}}};
+      opt.xAxis={type:'value',axisLabel:{fontSize:11,formatter: unit==='%'?'{value}%':'{value}'},splitLine:{lineStyle:{color:'#e2e8f0',type:'dashed'}}};
+      opt.grid={left:118,right: spec.hideLabels?26:(spec.labelRight||62),top:14,bottom:28};
+    }else{
+      opt.xAxis={type:'category',data:cats,axisLabel:{fontSize:11,interval:0,rotate: cats&&cats.length>5?25:0,color:'#1e293b'},axisLine:{lineStyle:{color:'#cbd5e1'}}};
+      opt.yAxis={type:'value',minInterval:1,splitLine:{lineStyle:{color:'#e2e8f0',type:'dashed'}}};
+      opt.grid={left:44,right:20,top:26,bottom: cats&&cats.length>5?54:34};
+    }
+    var lblCfg=spec.hideLabels?{show:false}:{show:true,position: horiz?'right':'top',fontSize:11,color:'#0f172a',formatter:function(p){if(vLabels && vLabels[p.dataIndex]){return vLabels[p.dataIndex];}return p.value+(unit||'');}};
+    opt.series=[{type:'bar',data:barData,label:lblCfg,barMaxWidth:28}];
+    opt.tooltip={trigger:'axis',axisPointer:{type:'shadow'},formatter:function(ps){
+      if(!ps||!ps.length)return '';
+      var p=ps[0];
+      var disp=(vLabels && vLabels[p.dataIndex])?vLabels[p.dataIndex]:(p.value+(unit||''));
+      return p.name+'：<strong>'+disp+'</strong>';
+    }};
   }else if(spec.type==='pie'){
-    opt.series=[{type:'pie',radius: spec.donut?['42%','68%']:'68%',center:['50%','55%'],data:spec.data,itemStyle:{borderColor:'#fff',borderWidth:2},label:{fontSize:11,formatter:'{b}: {c} ({d}%)'}}];
-    opt.legend={bottom:0,textStyle:{fontSize:11}};
-    opt.tooltip={trigger:'item',formatter:'{b}: {c} ({d}%)'};
+    opt.series=[{type:'pie',radius: spec.donut?['42%','68%']:'66%',center:['50%','46%'],data:spec.data,itemStyle:{borderColor:'#fff',borderWidth:2},label:{fontSize:11,formatter: unit==='%'?'{b}: 约{c}%':'{b}: {c} ({d}%)'},labelLine:{length:10,length2:8}}];
+    opt.legend={bottom:0,type:'scroll',textStyle:{fontSize:11}};
+    opt.tooltip={trigger:'item',formatter: unit==='%'?'{b}: 约{c}%（推算）':'{b}: {c} ({d}%)'};
   }else if(spec.type==='gauge'){
     var v=spec.value, mx=spec.max||100;
     var col=v/mx>0.66?'#dc2626':(v/mx>0.33?'#d97706':'#059669');
     opt.series=[{type:'gauge',min:0,max:mx,progress:{show:true,width:14,itemStyle:{color:col}},axisLine:{lineStyle:{width:14}},axisTick:{show:false},splitLine:{length:8,lineStyle:{color:'#fff'}},pointer:{width:5},detail:{valueAnimation:false,formatter:'{value}',fontSize:28,color:col,offsetCenter:[0,'30%']},data:[{value:v,name:spec.level||''}],title:{fontSize:13,color:'#475569',offsetCenter:[0,'62%']}}];
   }else if(spec.type==='radar'){
-    opt.radar={indicator:spec.indicators,radius:'62%',axisName:{color:'#475569',fontSize:11},splitArea:{areaStyle:{color:['#f8fbff','#eef4fb']}}};
-    opt.series=[{type:'radar',areaStyle:{opacity:0.18},data:spec.series}];
+    var RADAR_COLS=['#0b3768','#d97706','#059669','#dc2626','#7c3aed'];
+    opt.color=RADAR_COLS;
+    opt.radar={indicator:spec.indicators,radius:'62%',axisName:{color:'#334155',fontSize:11,fontWeight:600},splitArea:{areaStyle:{color:['#f8fbff','#eef4fb']}}};
+    opt.series=[{type:'radar',lineStyle:{width:2.2},areaStyle:{opacity:0.16},data:(spec.series||[]).map(function(s,i){var c=s.color||RADAR_COLS[i%RADAR_COLS.length];return Object.assign({},s,{itemStyle:{color:c},lineStyle:{color:c,width:2.2},areaStyle:{color:c,opacity:0.16}});})}];
   }
   return opt;
 }
@@ -245,8 +268,8 @@ def _render_svg_batch(jobs: Sequence[Dict[str, Any]], vendor_path: pathlib.Path)
     if result.returncode != 0:
         # Never surface raw stderr: only a fixed phase category + exit code.
         # The node script emits exactly one of 'load'/'parse'/'render'.
-        category = (result.stderr or "").strip().splitlines()
-        category = category[0].strip() if category else ""
+        messages = (result.stderr or "").strip().splitlines()
+        category = messages[0].strip() if messages else ""
         detail = _NODE_FAILURE_DETAIL.get(category, "未知原因")
         raise RuntimeError(f"静态图表渲染失败（node 退出码 {result.returncode}）：{detail}。")
     try:
@@ -255,6 +278,8 @@ def _render_svg_batch(jobs: Sequence[Dict[str, Any]], vendor_path: pathlib.Path)
         raise RuntimeError("静态图表渲染返回了无法解析的结果。") from exc
     if not isinstance(svgs, list) or len(svgs) != len(jobs) or not all(isinstance(s, str) and s.strip() for s in svgs):
         raise RuntimeError("静态图表渲染结果不完整或为空，无法生成图表报告。")
+    from chart_evidence import describe_svg
+    svgs = [describe_svg(svg, job["spec"]) for svg, job in zip(svgs, jobs)]
     return svgs
 
 
@@ -307,8 +332,8 @@ def embed_static_charts(document: str, vendor_path: pathlib.Path | str) -> str:
         jobs.append(
             {
                 "spec": spec,
-                "width": 360 if is_gauge else 984,
-                "height": 240 if is_gauge else 300,
+                "width": 360 if is_gauge else 620,
+                "height": 240 if is_gauge else 310,
                 "prefix": f"static-chart-{ordinal}-",
             }
         )

@@ -25,13 +25,9 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 def render_html(payload): return ''
 def render_markdown(payload): return ''
 def html_to_pdf(h, p): return None
-# V2 compatibility guard: legacy V1 report.html/report.md renderer removed.
-def render_html(payload): return ''
-def render_markdown(payload): return ''
-def html_to_pdf(h, p): return None
 
 
-
+from common import billing_unconfirmed
 from common import REPORT_BANNER, REPORT_TYPE, attach_pagination, call_tool_once, collect_detail_pages, die, json_dumps, load_json_file, paid_call_scope, print_json
 import mcp_client
 from cloud_conclusions import synthesize_cloud_conclusions
@@ -41,11 +37,20 @@ def prepare_draft(payload): return payload
 from cloud_content_review import apply_content_review
 from cloud_ratio import format_source_ratio, source_ratio_percent
 from cloud_asset_model import build_cloud_asset_model
-from cloud_hygiene import clean_cloud_payload, summarize_hygiene
+from cloud_hygiene import (
+    audit_live_ip_mining,
+    clean_app_list_payload,
+    clean_cloud_payload,
+    clean_ip_list_payload,
+    clean_ssl_chain_payload,
+    summarize_hygiene,
+)
+from cloud_live_ip_miner import mine_and_correct_ips
 from cloud_cross_probe import probe_cloud_cross
 from cloud_forensics import analyze_cloud_forensics
 from deliver_cloud_workbook import build_cloud_workbook
-from deliver_cloud_topology import write_cloud_topology_html
+from deliver_cloud_docx import build_cloud_docx
+from deliver_cloud_topology import render_cloud_topology_html
 
 SAMPLE_PATH = pathlib.Path(__file__).resolve().parent.parent / "assets" / "report.example.json"
 
@@ -74,7 +79,7 @@ def _safe_filename(name: str) -> str:
 
 
 def generate_deliverables(payload: Dict[str, Any], out_dir: pathlib.Path) -> List[Dict[str, str]]:
-    """Produce 4-Sheet Cloud Assets Workbook (.xlsx) & Cloud Topology HTML."""
+    """Produce Institutional Word Report (.docx) & Cloud Assets Workbook (.xlsx)."""
     out_dir.mkdir(parents=True, exist_ok=True)
     subject = payload.get("subject") or {}
     core = payload.setdefault("core_analysis", {})
@@ -83,13 +88,13 @@ def generate_deliverables(payload: Dict[str, Any], out_dir: pathlib.Path) -> Lis
             payload, dry_run=bool((payload.get("data_source") or {}).get("dry_run"))
         )
     safe_name = _safe_filename(str(subject.get("enterprise") or subject.get("match_raw") or "目标企业"))
+    docx_path = out_dir / f"云资产与技术栈分析专报_{safe_name}.docx"
     xlsx_path = out_dir / f"云资产与技术栈台账_{safe_name}.xlsx"
-    html_path = out_dir / f"云资产拓扑与IT技术栈看板_{safe_name}.html"
     build_cloud_workbook(payload, xlsx_path)
-    write_cloud_topology_html(payload, html_path)
+    build_cloud_docx(payload, docx_path, cockpit_html=render_cloud_topology_html(payload))
     deliverables = [
-        {"kind": "xlsx", "title": "云资产与技术栈台账（4-Sheet Excel）", "path": str(xlsx_path)},
-        {"kind": "topology_html", "title": "云资产拓扑与IT技术栈看板（HTML）", "path": str(html_path)},
+        {"kind": "docx", "title": "云资产与技术栈分析专报（Word）", "path": str(docx_path)},
+        {"kind": "xlsx", "title": "云资产与技术栈台账（Excel）", "path": str(xlsx_path)},
     ]
     payload["deliverables"] = deliverables
     return deliverables
@@ -112,7 +117,7 @@ def _is_empty_signal(value: Any) -> bool:
     ))
 
 def _is_api_error(value: Any) -> bool:
-    """Recognize failures without treating a documented empty result as an error."""
+    """Recognize failures without treating a documented empty result or normal data prose as an error."""
     if value is None:
         return False
     if isinstance(value, str):
@@ -133,7 +138,10 @@ def _is_api_error(value: Any) -> bool:
         return True
     if set(value) == {"text"} and value.get("text"):
         return not any(s in str(value["text"]) for s in ("查询数据为空", "暂无数据", "未查询到", "未检索到"))
-    return any(_is_api_error(v) for v in value.values() if isinstance(v, (dict, str)))
+    # Only recurse into small non-data nested status dicts; never scan large result lists or text descriptions
+    if any(k in value for k in ("resultList", "icpList", "certificateChain", "cloudServiceProviderRatio", "websiteTechs")):
+        return False
+    return any(_is_api_error(v) for k, v in value.items() if isinstance(v, (dict, str)) and k not in ("appDesc", "ppContent", "appSummary"))
 
 
 def _first_list(value: Any) -> List[Any]:
@@ -192,6 +200,9 @@ def _int(value: Any) -> Optional[int]:
 def _safe_call(tool: str, arguments: Dict[str, Any]) -> Any:
     try:
         result = call_tool_once(mcp_client.call_tool, tool, arguments)
+        pending = billing_unconfirmed(result)
+        if pending:
+            return pending
         # Detect API error responses (405, etc.) and return error marker
         if _is_api_error(result):
             return {"_error": "API错误", "_raw": result}
@@ -399,9 +410,13 @@ def _assets_kv(assets: Any) -> Dict[str, Any]:
                 spend_parts.append(f"{_text(item.get('cloudService'))} {format_source_ratio(ratio)}")
         if spend_parts:
             kv["云支出占比"] = "、".join(spend_parts)
-    # CDN 节点规模（cdnServerNum 是真实字段；上游无 hasCdn/cdnServerList，已移除避免渲染 “-”）
+    # CDN 能力与服务商（hasCdn / cdnServerNum / cdnServerList 仅在接口真实返回时展示）
+    if a.get("hasCdn") is not None:
+        kv["CDN 启用状态"] = _bool01(a.get("hasCdn"))
     if a.get("cdnServerNum") is not None:
         kv["CDN 节点规模"] = _text(a.get("cdnServerNum"))
+    if isinstance(a.get("cdnServerList"), list) and a["cdnServerList"]:
+        kv["CDN 服务商"] = "、".join(_text(t) for t in a["cdnServerList"] if _text(t))
     if a.get("hasOverseasCloudService") is not None:
         kv["海外服务器"] = _bool01(a.get("hasOverseasCloudService"))
     return kv
@@ -424,8 +439,8 @@ def _spend_rows(assets: Any) -> List[Dict[str, Any]]:
         ratio = item.get("ratio")
         pct = source_ratio_percent(ratio)
         out.append({"云厂商": vendor, "支出占比": format_source_ratio(ratio),
-                    "支出占比数值": float(pct) if pct is not None else 0.0})
-    out.sort(key=lambda r: r["支出占比数值"], reverse=True)
+                    "支出占比数值": float(pct) if pct is not None else None})
+    out.sort(key=lambda r: (r["支出占比数值"] is not None, r["支出占比数值"]), reverse=True)
     return out
 
 
@@ -647,6 +662,7 @@ def build_dry_run_payload(raw: str, keyword_type: str, *, include_extended: bool
     report["data_source"]["enabled_modules"] = {
         "extended_enabled": bool(include_extended),
         "deep_probe_enabled": bool(deep_probe),
+        "live_ip_enabled": False,
     }
     return synthesize_cloud_conclusions(report)
 
@@ -709,12 +725,13 @@ def _assemble(subject: Mapping[str, Any], core: Mapping[str, Any], metrics: Sequ
 def build_payload(
     raw: str,
     keyword_type: str,
-    page_size: int,
-    max_pages: int = 1,
+    page_size: int = 50,
+    max_pages: int = 20,
     *,
     include_extended: bool = False,
     deep_probe: bool = False,
-    probe_top: int = 10,
+    probe_top: int = 20,
+    live_ip: bool = True,
 ) -> Dict[str, Any]:
     if isinstance(max_pages, bool) or not isinstance(max_pages, int) or max_pages < 1:
         raise ValueError("max_pages 必须为正整数")
@@ -732,8 +749,13 @@ def build_payload(
         get_rows=_first_list, get_total=_safe_total, is_error=_is_api_error,
         max_pages=max_pages,
     )
-    # First step after MCP retrieval: deduplicate & validate domain/IP/APP records
-    domain, dom_aud = clean_cloud_payload(domain, dataset="备案域名", key_fields=("domain", "url", "website", "icp", "license"), date_fields=("auditTime", "checkDate"))
+    # First step after retrieval: deduplicate & validate domain/IP/APP/SSL records
+    domain, dom_aud = clean_cloud_payload(
+        domain,
+        dataset="备案域名",
+        key_fields=("domainUrl", "websiteRecord", "domain", "url"),
+        date_fields=("filingAuditTime", "auditTime", "checkDate"),
+    )
     hygiene_audits = [dom_aud]
 
     subject = build_subject(raw, resolved, keyword_type)
@@ -746,13 +768,14 @@ def build_payload(
     })
     core = build_core_analysis(assets, domain)
 
+    app_raw: Any = None
     ext_products: List[Dict[str, str]] = []
     if include_extended:
         avail = _available_tool_names()
         if T_IP_LIST in avail:
             ip_raw = _safe_call(T_IP_LIST, mk_args)
             if isinstance(ip_raw, dict) and not _is_api_error(ip_raw):
-                ip_raw, ip_aud = clean_cloud_payload(ip_raw, dataset="公网IP列表", key_fields=("ip", "ipAddress"))
+                ip_raw, ip_aud = clean_ip_list_payload(ip_raw, dataset="公网IP列表")
                 hygiene_audits.append(ip_aud)
                 core["ip_list_ext"] = ip_raw
                 ext_products.append({"name": "企业IP信息列表", "product_id": "66bf124af134a4c21b4fc2b1"})
@@ -762,20 +785,106 @@ def build_payload(
                 core["website_tech_ext"] = tech_raw
                 ext_products.append({"name": "官网技术指标", "product_id": "66c33eff3c0917a9a02febd4"})
         if T_APP_LIST in avail:
-            app_raw = _safe_call(T_APP_LIST, {**mk_args, "pageIndex": 1, "pageSize": min(page_size or 10, 10)})
+            app_page_size = max(10, min(int(page_size or 50), 50))
+            app_raw = collect_detail_pages(
+                _safe_call, T_APP_LIST,
+                {**mk_args, "pageSize": app_page_size},
+                get_rows=_first_list, get_total=_safe_total, is_error=_is_api_error,
+                max_pages=max_pages,
+            )
             if isinstance(app_raw, dict) and not _is_api_error(app_raw):
-                app_raw, app_aud = clean_cloud_payload(app_raw, dataset="移动APP明细", key_fields=("appName", "name", "platform"), date_fields=("releaseDate", "updateTime"))
+                app_raw, app_aud = clean_app_list_payload(app_raw, dataset="移动APP明细")
                 hygiene_audits.append(app_aud)
                 core["app_list_ext"] = app_raw
                 ext_products.append({"name": "企业APP明细", "product_id": "66c702b725f04ab44cd24c53"})
         if T_SSL_CERT in avail:
-            dom_urls = [str(r.get("网址") or "").strip() for r in (core.get("domain_records") or []) if isinstance(r, dict) and str(r.get("网址") or "").strip() not in ("", "-")]
-            if dom_urls:
-                target_url = dom_urls[0] if dom_urls[0].startswith(("http://", "https://")) else f"https://{dom_urls[0]}"
-                ssl_raw = _safe_call(T_SSL_CERT, {"matchKeyword": target_url})
-                if isinstance(ssl_raw, dict) and not _is_api_error(ssl_raw):
-                    core["ssl_chain_ext"] = ssl_raw
-                    ext_products.append({"name": "SSL证书链查询", "product_id": "6a3e3a83a0fe581b9d344cfb"})
+            # Smart candidate selection: homepage -> most IP-active core domains -> remaining non-IP domains
+            ip_re = _re.compile(r"^(?:\d{1,3}\.){3}\d{1,3}$")
+            candidates: List[str] = []
+
+            def _add_cand(raw_d: Any) -> None:
+                s = str(raw_d or "").strip().lower()
+                s = _re.sub(r"^https?://", "", s).split("/", 1)[0].strip()
+                if not s or s == "-" or "." not in s or ip_re.match(s):
+                    return
+                root = s[4:] if s.startswith("www.") else s
+                if root not in candidates:
+                    candidates.append(root)
+
+            # 1. Official homepage from ICP domain_records
+            for r in (core.get("domain_records") or []):
+                if isinstance(r, dict) and str(r.get("是否官网") or "") == "是":
+                    _add_cand(r.get("网址"))
+            # 2. Homepage from fuzzy_search record (if available)
+            if isinstance(resolved.get("record"), dict):
+                _add_cand(resolved["record"].get("homepage"))
+            # 3. Most IP-active domains from ip_list_ext
+            ip_ext = core.get("ip_list_ext")
+            if isinstance(ip_ext, dict) and isinstance(ip_ext.get("icpList"), list):
+                ranked_icp = sorted(
+                    [x for x in ip_ext["icpList"] if isinstance(x, dict) and x.get("domain")],
+                    key=lambda x: len(x.get("domainIps") or []) if isinstance(x.get("domainIps"), list) else 0,
+                    reverse=True,
+                )
+                for x in ranked_icp[:10]:
+                    _add_cand(x.get("domain"))
+            # 4. Fallback to remaining ICP domain_records
+            for r in (core.get("domain_records") or [])[:20]:
+                if isinstance(r, dict):
+                    _add_cand(r.get("网址"))
+
+            queried_domains: List[str] = []
+            ssl_sites: List[Dict[str, Any]] = []
+            ssl_pending = False
+            for dom_cand in candidates[:12]:
+                if len(ssl_sites) >= 6:
+                    break
+                queried_domains.append(dom_cand)
+                ssl_raw = _safe_call(T_SSL_CERT, {"matchKeyword": dom_cand})
+                if billing_unconfirmed(ssl_raw):
+                    ssl_pending = True
+                    break
+                if isinstance(ssl_raw, dict) and not _is_api_error(ssl_raw) and _has_evidence(ssl_raw):
+                    chain = ssl_raw.get("certificateChain") or ssl_raw.get("certChain")
+                    if isinstance(chain, list) and chain:
+                        ssl_sites.append({
+                            "domain": str(ssl_raw.get("domain") or dom_cand).strip(),
+                            "certificateChain": chain,
+                        })
+                    elif any(k in ssl_raw for k in ("commonName", "subject", "issuer", "notAfter", "validTo")):
+                        ssl_sites.append(ssl_raw)
+            if queried_domains:
+                ssl_bundle: Dict[str, Any] = {"queried_domains": queried_domains, "sites": ssl_sites}
+                if ssl_sites:
+                    ssl_bundle, ssl_aud = clean_ssl_chain_payload(ssl_bundle, dataset="SSL证书链")
+                    hygiene_audits.append(ssl_aud)
+                if ssl_pending:
+                    ssl_bundle["billing_status"] = "unconfirmed"
+                core["ssl_chain_ext"] = ssl_bundle
+                ext_products.append({"name": "SSL证书链查询", "product_id": "6a3e3a83a0fe581b9d344cfb"})
+        if live_ip:
+            eff_subs = assets.get("effectiveSubDomainList") if isinstance(assets, dict) and isinstance(assets.get("effectiveSubDomainList"), list) else []
+            hp_hint = str((resolved.get("record") or {}).get("homepage") or "") if isinstance(resolved, dict) else ""
+            live_res = mine_and_correct_ips(
+                domain_records=core.get("domain_records") or [],
+                ip_list_ext=core.get("ip_list_ext"),
+                effective_subdomains=eff_subs,
+                homepage_hint=hp_hint,
+                max_dns_hosts=260,
+            )
+            if isinstance(live_res, dict) and live_res.get("probed"):
+                core["live_ip_ext"] = live_res
+                hygiene_audits.append(audit_live_ip_mining(live_res))
+                # Sync overseas status directly into core_analysis so data.json is 100% consistent with live findings
+                ov_clues = list(live_res.get("overseas_clues") or [])
+                if ov_clues:
+                    ov_regs = list(dict.fromkeys(str(x.get("region") or "").strip() for x in ov_clues if isinstance(x, dict) and x.get("region")))
+                    if isinstance(core.get("cloud_assets_overview"), dict):
+                        core["cloud_assets_overview"]["海外服务器"] = f"是（{'、'.join(ov_regs[:2])}）" if ov_regs else "是"
+                    core["capability_dist"] = [
+                        {"能力状态": "已启用（海外服务器）", "数量": "1"},
+                        {"能力状态": "未启用（海外服务器）", "数量": "0"},
+                    ]
 
     metrics = build_metrics(assets, domain)
     _derive_core_metrics(metrics, core if isinstance(core, dict) else {})
@@ -784,8 +893,15 @@ def build_payload(
     report = _assemble(subject, core, metrics, dry_run=False)
     if ext_products:
         report.setdefault("data_source", {}).setdefault("products", []).extend(ext_products)
+    if isinstance(report.get("caliber"), dict):
+        scope_parts = ["企业云资产概况（域名/云厂商/云支出占比/云用量）、备案域名明细与年度趋势"]
+        if include_extended:
+            scope_parts.append("公网 IP 与 CNAME 路由、SSL 证书链、移动应用与官网技术栈")
+        if deep_probe:
+            scope_parts.append("IT 招投标与拟在建项目立项记录")
+        report["caliber"]["data_scope"] = "；".join(scope_parts)
     report["core_analysis"]["cloud_asset"] = build_cloud_asset_model(report, dry_run=False)
-    probe_res = probe_cloud_cross(enterprise) if (deep_probe and probe_top > 0) else None
+    probe_res = probe_cloud_cross(enterprise, max_pages=max_pages, probe_top=probe_top) if (deep_probe and probe_top > 0) else None
     report["core_analysis"]["cloud_forensics"] = analyze_cloud_forensics(
         report["core_analysis"],
         cross_probe=probe_res,
@@ -796,8 +912,15 @@ def build_payload(
     report["data_source"]["enabled_modules"] = {
         "extended_enabled": bool(include_extended),
         "deep_probe_enabled": bool(deep_probe),
+        "live_ip_enabled": bool(include_extended and live_ip),
     }
-    report = attach_pagination(report, {"备案域名": domain})
+    pag_sources: Dict[str, Any] = {"备案域名": domain}
+    if isinstance(app_raw, dict) and app_raw.get("_pagination"):
+        pag_sources["移动应用"] = app_raw
+    if probe_res:
+        for label, info in probe_res.get("pagination", {}).items():
+            pag_sources[label] = {"_pagination": info}
+    report = attach_pagination(report, pag_sources)
     return synthesize_cloud_conclusions(report)
 
 
@@ -809,14 +932,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Compose a cloud-migration big-data report via the cloudmigration MCP.")
     parser.add_argument("--enterprise", required=True, help="企业全称或关键词（关键词将自动模糊补全）")
     parser.add_argument("--keyword-type", default="name", help="主体类型：name/nameId/regNumber/socialCreditCode")
-    parser.add_argument("--page-size", type=int, default=10, help="备案域名明细分页大小（最多 50）")
-    parser.add_argument("--max-pages", type=int, default=1, help="备案域名明细最多付费翻页数（默认 1；仅在明确需要更多结论/证据时增大）")
+    parser.add_argument("--page-size", type=int, default=50, help="分页大小（默认 50，最多 50）")
+    parser.add_argument("--max-pages", type=int, default=20, help="各分页明细最多翻页数（默认 20，自动拉取全量直至末页）")
     parser.add_argument("--dry-run", action="store_true", help="不调用真实 MCP，使用样例数据组装报告骨架")
     parser.add_argument("--output", help="输出 JSON 路径；省略则打印到 stdout")
     parser.add_argument("--report-output", help="同时输出 HTML 报告（.html）与 Markdown 报告（.md）")
     parser.add_argument("--pdf-output", help="额外输出 PDF 报告（.pdf）；需要 Playwright + Chromium")
     parser.add_argument("--basic-only", action="store_true", help="仅调用基础云资产与域名工具，不探测 IP/SSL/APP/技术指标扩展接口（交付物中直接隐藏扩展板块）")
-    parser.add_argument("--probe-top", type=int, default=10, help="IT招采投入与技术标签关联核对上限（默认10）")
+    parser.add_argument("--no-live-ip", action="store_true", help="关闭公网 IP 实时 DNS 挖掘与 BGP/ASN 纠偏（仅使用静态接口 IP 数据）")
+    parser.add_argument("--probe-top", type=int, default=20, help="招采与拟建项目翻页上限（默认 20 页）")
     parser.add_argument("--no-deep-probe", action="store_true", help="关闭IT招采与技术标签关联核对（交付物自动省略对应板块）")
     parser.add_argument("--no-deliverables", action="store_true", help="跳过生成云资产 Excel 与拓扑看板 HTML")
     args = parser.parse_args()
@@ -827,12 +951,14 @@ def main() -> None:
 
     ext_on = not args.basic_only
     deep_on = not args.no_deep_probe
+    live_ip_on = ext_on and (not args.no_live_ip)
     if args.dry_run:
         payload = build_dry_run_payload(args.enterprise, args.keyword_type, include_extended=ext_on, deep_probe=deep_on)
     else:
         payload = build_payload(
             args.enterprise, args.keyword_type, args.page_size, args.max_pages,
             include_extended=ext_on, deep_probe=deep_on, probe_top=max(0, args.probe_top),
+            live_ip=live_ip_on,
         )
 
     payload = prepare_draft(payload)

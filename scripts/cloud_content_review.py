@@ -81,7 +81,7 @@ def _split(value: Any) -> List[str]:
     return [p.strip() for p in re.split(r"[、,，;；]", text) if p.strip() and p.strip() not in {"-", "—"}]
 
 
-def _clean_raw(raw: str) -> str:
+def _clean_raw(raw: Any) -> str:
     text = _text(raw)
     text = re.sub(r"（原值：[^）]*）", "", text)
     text = re.sub(r"（上游未具名归类）", "", text)
@@ -102,7 +102,7 @@ def _keyword_label(value: Any) -> str:
 
 
 def _fix_caliber(report: Dict[str, Any]) -> None:
-    subject = report.get("subject") if isinstance(report.get("subject"), dict) else {}
+    subject = report["subject"] if isinstance(report.get("subject"), dict) else {}
     label = _keyword_label(subject.get("keywordType"))
     caliber = report.get("caliber")
     if isinstance(caliber, dict):
@@ -128,7 +128,7 @@ def _normalize_vendors(report: Dict[str, Any]) -> None:
             if row.get("原始标签") is not None:
                 vendor_source.extend(_split(row.get("原始标签")))
             else:
-                vendor_source.append(row.get("云厂商"))
+                vendor_source.append(_text(row.get("云厂商")))
     spend_source: List[str] = []
     for row in core.get("spend_dist") or []:
         if isinstance(row, dict):
@@ -147,8 +147,8 @@ def _normalize_vendors(report: Dict[str, Any]) -> None:
     variants: Dict[str, List[str]] = {}
     order: List[str] = []
     for raw in raw_vendors:
-        canonical, named = _canonical(raw)
-        if not named:
+        canonical, is_named = _canonical(raw)
+        if not is_named:
             canonical = canonical.split("（", 1)[0] + "（上游未具名归类）"
         if canonical not in variants:
             variants[canonical] = []
@@ -208,7 +208,7 @@ def _normalize_vendors(report: Dict[str, Any]) -> None:
         spend_rows.append({
             "云厂商": display_for(canonical, raw),
             "支出占比": display_ratio,
-            "支出占比数值": float(sort_value) if sort_value is not None else 0.0,
+            "支出占比数值": float(sort_value) if sort_value is not None else None,
             "原始标签": raw,
         })
     core["spend_dist"] = spend_rows
@@ -249,7 +249,7 @@ def _fix_metrics(report: Dict[str, Any]) -> None:
 
 
 def _rebuild_insights(report: Dict[str, Any]) -> List[Dict[str, Any]]:
-    core = report.get("core_analysis") if isinstance(report.get("core_analysis"), dict) else {}
+    core = report["core_analysis"] if isinstance(report.get("core_analysis"), dict) else {}
     metrics = {m.get("label"): _text(m.get("value")) for m in (report.get("metrics") or []) if isinstance(m, dict)}
     insights: List[Dict[str, Any]] = []
     for label, feature in (("有效域名数", "有效域名观察"), ("子域名数", "子域名观察"),
@@ -281,7 +281,7 @@ def _rebuild_insights(report: Dict[str, Any]) -> List[Dict[str, Any]]:
             "interpretation": "占比仅描述该字段口径，不推断厂商依赖、锁定风险或议价能力；厂商显示名仅做别名规范化，各条占比记录逐条保留，不合并、不求和、不重算。",
         })
 
-    kv = core.get("cloud_assets_overview") if isinstance(core.get("cloud_assets_overview"), dict) else {}
+    kv = core["cloud_assets_overview"] if isinstance(core.get("cloud_assets_overview"), dict) else {}
     if kv.get("海外服务器") not in (None, "", "-"):
         insights.append({
             "feature": "海外服务器标识",
@@ -291,7 +291,7 @@ def _rebuild_insights(report: Dict[str, Any]) -> List[Dict[str, Any]]:
 
     years = [r for r in (core.get("domain_year_trend") or []) if isinstance(r, dict)]
     if years:
-        subject = report.get("subject") if isinstance(report.get("subject"), dict) else {}
+        subject = report["subject"] if isinstance(report.get("subject"), dict) else {}
         returned = subject.get("domain_returned")
         total = subject.get("domain_total")
         scope = ""
@@ -339,8 +339,8 @@ def _refresh_quality_report(report: Dict[str, Any]) -> None:
     0 counts as populated; only None and empty containers/strings are empty.
     coverage_pct is section fill rate, never an accuracy claim.
     """
-    core = report.get("core_analysis") if isinstance(report.get("core_analysis"), dict) else {}
-    sections = core.get("sections") if isinstance(core.get("sections"), list) else []
+    core = report["core_analysis"] if isinstance(report.get("core_analysis"), dict) else {}
+    sections = core["sections"] if isinstance(core.get("sections"), list) else []
     total = len([s for s in sections if isinstance(s, dict)])
     populated = 0
     for section in sections:

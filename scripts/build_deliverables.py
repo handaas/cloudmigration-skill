@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""V2 Step 2 — Compile data.json (+ optional ai_insights.json) into full flagship deliverables.
+"""V3 Step 2 — Compile data.json (+ optional ai_insights.json) into final deliverables.
 
-Zero legacy report.html / report.md duplication, zero draft yellow banner.
-Produces:
-  1. Single Flagship Dual-Mode HTML (Interactive Board + Native A4 Print/PDF)
-  2. Domain-Native Office Deliverables (.xlsx / .docx / .pptx)
-  3. IM Decision Brief (.md)
-  4. Clean structured data.json
-  5. Optional Publication-Grade A4 PDF (`--pdf`)
+Final V3 deliverables for `cloudmigration-skill` (`enterprise` mode):
+  1. Institutional Editable Word Report (`.docx`) with deep-navy `#0F2744` cover,
+     colored one-sentence 「数据洞察」, embedded 2x Retina ECharts PNG charts
+     (rasterized strictly in-memory), structured tables, and clean 「口径与边界」+
+     「指标口径与专业术语注释」appendices.
+  2. Multi-sheet Cloud Assets & Technical Stack Excel Workbook (`.xlsx`).
+  3. Clean structured `data.json`.
+
+Retired formats (`.html`, `.md`, `.pdf`, `.pptx`) are never emitted and any
+stale copies in `output_dir` are purged before compilation.
 Automatically executes `verify_gate.py` at completion.
 """
 from __future__ import annotations
@@ -21,15 +24,15 @@ import re
 import sys
 from typing import Any, Dict, List, Mapping, Optional
 
+from cloud_asset_model import SPEND_NOTE, build_cloud_asset_model, build_spend_model
 from common import json_dumps, print_json
-from v2_visual_kit import (
-    BRIEF_PREFIX,
-    cockpit_html_to_pdf,
-    enhance_flagship_html,
-    render_domain_brief_md,
-    sanitize_scope_copy,
-)
+from deliver_cloud_docx import build_cloud_docx
+from deliver_cloud_topology import render_cloud_topology_html
+from deliver_cloud_workbook import build_cloud_workbook
+from v2_visual_kit import sanitize_scope_copy
 from verify_gate import verify_directory
+
+RETIRED_EXT_GLOBS = ("*.html", "*.md", "*.pdf", "*.pptx")
 
 
 def _safe_filename(name: str) -> str:
@@ -39,6 +42,9 @@ def _safe_filename(name: str) -> str:
 
 def _merge_ai_insights(payload: Dict[str, Any], insights: Mapping[str, Any]) -> Dict[str, Any]:
     out = copy.deepcopy(payload)
+    if isinstance(insights, Mapping) and isinstance(insights.get("data_insights"), list) and insights.get("data_insights"):
+        out["data_insights"] = list(insights["data_insights"])
+        out["data_insights_source"] = "ai_override"
     ds = out.setdefault("data_source", {})
     exec_hl = insights.get("executive_highlights")
     if isinstance(exec_hl, list) and exec_hl:
@@ -52,6 +58,59 @@ def _merge_ai_insights(payload: Dict[str, Any], insights: Mapping[str, Any]) -> 
     ds["ai_insights_applied"] = True
     ds["ai_insights_at"] = dt.datetime.now().astimezone().isoformat(timespec="seconds")
     return out
+
+
+_REPORT_COPY = (
+    ('甲方自采预算 vs 对外交付中标角色剥离', '区分企业自行采购的预算与对外中标金额'),
+    ('云架构风险排雷与迁云合作行动矩阵', '云架构风险和迁移建议'),
+    ('核心研判结论与云资产属性', '云资源使用情况'),
+    ('核心架构与安全研判信号', '系统架构与安全事项'),
+    ('招采与基建研判', '采购与建设项目'),
+    ('实务推进上应', '建议'),
+    ('云架构研判', '云架构分析'),
+    ('优势印证', '比较结果'),
+    ('研判主题', '核查事项'),
+    ('量化基线', '统计范围'),
+)
+_REPORT_FIELDS = frozenset({
+    "summary", "abstract", "executive_summary", "headline", "body", "feature", "evidence",
+    "interpretation", "topic", "sentence", "conclusion", "tag", "scope_note", "data_scope",
+    "attention_points", "attention_text", "reference_basis", "limit", "hint", "label", "match_type",
+    "action", "summary_text", "summary_line", "action_takeaway", "methodology_note", "fto_disclaimer",
+    "executive_judgment", "source_tag", "pool_tag", "处理方式", "发现情况", "问题类型",
+})
+
+
+def _refresh_report_copy(bundle: Dict[str, Any]) -> None:
+    """Update earlier report prose only. Keep record titles, source text, codes and totals intact."""
+    def rewrite(value, field):
+        if isinstance(value, str) and field in _REPORT_FIELDS:
+            for old, new in _REPORT_COPY:
+                value = value.replace(old, new)
+            return value
+        if isinstance(value, list):
+            for index, item in enumerate(value):
+                value[index] = rewrite(item, field)
+            return value
+        if isinstance(value, dict):
+            for key, item in value.items():
+                value[key] = rewrite(item, key)
+            return value
+        return value
+
+    # Titles in original records (news, patents, projects) and all identifier fields stay as supplied.
+    for key in ("title", "subtitle", "summary", "abstract", "executive_summary", "executive_highlights",
+                "insights", "data_insights", "decision_evidence", "metrics", "caliber", "caliber_formal",
+                "synthesized_conclusions", "core_analysis"):
+        if key in bundle:
+            bundle[key] = rewrite(bundle[key], "headline" if key in ("title", "subtitle") else key)
+    for item in bundle.get("executive_highlights") or []:
+        if isinstance(item, dict) and "title" in item:
+            item["title"] = rewrite(item["title"], "headline")
+    for key in ("quality_report", "data_hygiene"):
+        source = bundle.get("data_source") or {}
+        if key in source:
+            source[key] = rewrite(source[key], key)
 
 
 def _scrub_user_copy(obj: Any, *, key: str = "") -> Any:
@@ -72,9 +131,45 @@ def _scrub_user_copy(obj: Any, *, key: str = "") -> Any:
     return obj
 
 
+def _refresh_cached_spend(bundle: Dict[str, Any]) -> None:
+    """Rebuild spend fields only, retaining other observations at their original dates."""
+    core = bundle.get("core_analysis") or {}
+    model = core.get("cloud_asset")
+    if not isinstance(model, dict):
+        return
+    raw = [row for row in core.get("spend_dist") or [] if isinstance(row, dict)]
+    if not raw:
+        return
+    rows, layers, _, _ = build_spend_model(raw)
+    # Scope corrections to a named vendor and its original unrounded percentage.
+    previous = {(row.get("clean_vendor"), row.get("ratio_raw")): row.get("ratio_display")
+                for row in model.get("spend_rows") or [] if isinstance(row, dict)}
+    model.update(spend_rows=rows, architecture_layers=layers)
+    model["disclosures"] = [SPEND_NOTE if str(note).startswith("云厂商支出占比") else note
+                            for note in model.get("disclosures") or []]
+    forensic = core.get("cloud_forensics") or {}
+    groups = (model.get("insights"), forensic.get("findings"), forensic.get("synthesized_conclusions"),
+              bundle.get("insights"), bundle.get("executive_highlights"), bundle.get("data_insights"))
+    for row in rows:
+        vendor, exact = row["clean_vendor"], row["ratio_display"]
+        old = previous.get((vendor, exact))
+        if not old or old == exact:
+            continue
+        for group in groups:
+            for item in group or []:
+                for field in ("evidence", "body", "sentence"):
+                    value = item.get(field) if isinstance(item, dict) else None
+                    if not isinstance(value, str) or old not in value:
+                        continue
+                    for prefix in (f"{vendor}(", f"「{vendor}」单家占比 ", f"「{vendor}」占比 ", f"「{vendor}」公开登记支出占比 "):
+                        value = value.replace(prefix + old, prefix + exact)
+                    item[field] = value
+
+
 def _clean_v2_bundle(payload: Mapping[str, Any]) -> Dict[str, Any]:
     out = _scrub_user_copy(copy.deepcopy(dict(payload)))
-    out["schema_version"] = "v2"
+    _refresh_cached_spend(out)
+    out["schema_version"] = "v3"
     ds = out.setdefault("data_source", {})
     ds.pop("semantic_review", None)
     for k in ("abstract", "summary"):
@@ -87,6 +182,17 @@ def _clean_v2_bundle(payload: Mapping[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def _purge_retired_files(out_dir: pathlib.Path) -> None:
+    for legacy_name in ("report.html", "report.md"):
+        leg = out_dir / legacy_name
+        if leg.is_file():
+            leg.unlink()
+    for pat in RETIRED_EXT_GLOBS:
+        for stale in out_dir.glob(pat):
+            if stale.is_file():
+                stale.unlink()
+
+
 def compile_deliverables(
     payload: Mapping[str, Any],
     output_dir: pathlib.Path,
@@ -94,68 +200,76 @@ def compile_deliverables(
     ai_insights: Optional[Mapping[str, Any]] = None,
     emit_pdf: bool = False,
 ) -> Dict[str, Any]:
+    _ = emit_pdf  # Deprecated compatibility no-op under V3 Word + Excel + data.json spec
+    _ndg_dir = str(pathlib.Path(__file__).resolve().parent)
+    if _ndg_dir not in sys.path:
+        sys.path.insert(0, _ndg_dir)
+    from no_data_guard import abort_if_no_data as _abort_if_no_data
+
+    _abort_if_no_data(payload, domain_slug="cloudmigration-skill", domain_label="云资产与上云评估")
     out_dir = pathlib.Path(output_dir).expanduser().resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
-    for legacy_name in ("report.html", "report.md"):
-        leg = out_dir / legacy_name
-        if leg.is_file():
-            leg.unlink()
+
+    # Purge stale retired & old compiled artifacts
+    _purge_retired_files(out_dir)
+    for old_f in list(out_dir.glob("*.docx")) + list(out_dir.glob("*.xlsx")):
+        if old_f.is_file() and not old_f.name.startswith("~$"):
+            old_f.unlink()
 
     bundle = _clean_v2_bundle(payload)
     if isinstance(ai_insights, Mapping) and ai_insights:
         bundle = _merge_ai_insights(bundle, ai_insights)
 
-    import compose_report as _domain_entry
-    deliverables = list(_domain_entry.generate_deliverables(bundle, out_dir) or [])
-    # Enhance generated domain HTML into V2 Flagship Dual-Mode HTML
-    for item in deliverables:
-        p = pathlib.Path(str(item.get("path") or ""))
-        if p.is_file() and p.suffix.lower() == ".html":
-            raw_html = p.read_text(encoding="utf-8")
-            p.write_text(enhance_flagship_html(raw_html, bundle), encoding="utf-8")
-        elif p.is_file() and p.suffix.lower() == ".md":
-            raw_md = p.read_text(encoding="utf-8")
-            p.write_text(sanitize_scope_copy(raw_md), encoding="utf-8")
+    from report_evidence import enrich_report
+    enrich_report(bundle, "cloudmigration")
+    _refresh_report_copy(bundle)
 
-    # Ensure the IM Decision Brief Markdown is always freshly rendered from the current bundle
-    domain_md = [
-        pathlib.Path(str(item.get("path") or ""))
-        for item in deliverables
-        if str(item.get("path") or "").lower().endswith(".md") and pathlib.Path(str(item.get("path") or "")).is_file()
-    ]
-    if not domain_md:
-        for old_md in out_dir.glob("*.md"):
-            if old_md.is_file():
-                old_md.unlink()
-        subj = bundle.get("subject") or {}
-        safe_name = _safe_filename(str(subj.get("enterprise") or subj.get("keywords") or subj.get("matchKeyword") or subj.get("match_raw") or "企业分析"))
-        brief_path = out_dir / f"{BRIEF_PREFIX}_{safe_name}.md"
-        brief_path.write_text(render_domain_brief_md(bundle), encoding="utf-8")
-        deliverables.append({"kind": "brief_md", "title": f"{BRIEF_PREFIX}（摘要速报）", "path": str(brief_path)})
-    else:
-        bp0 = domain_md[0]
-        for old_md in out_dir.glob("*.md"):
-            if old_md.is_file() and old_md.resolve() != bp0.resolve():
-                old_md.unlink()
-        btxt = sanitize_scope_copy(bp0.read_text(encoding="utf-8"))
-        if "口径与边界" not in btxt or "术语注释" not in btxt:
-            btxt = btxt.rstrip() + "\n\n" + render_domain_brief_md(bundle)
-        bp0.write_text(btxt, encoding="utf-8")
+    core = bundle.setdefault("core_analysis", {})
+    if "cloud_asset" not in core:
+        core["cloud_asset"] = build_cloud_asset_model(
+            bundle, dry_run=bool((bundle.get("data_source") or {}).get("dry_run"))
+        )
 
-    # Optional A4 PDF directly from the Single Flagship HTML
-    if emit_pdf:
-        html_files = sorted(p for p in out_dir.glob("*.html") if p.name != "report.html")
-        if html_files:
-            main_html = html_files[0]
-            pdf_path = main_html.with_suffix(".pdf")
-            cockpit_html_to_pdf(main_html.read_text(encoding="utf-8"), pdf_path)
-            deliverables.append({"kind": "pdf", "title": "A4 PDF 报告", "path": str(pdf_path)})
-
+    subj = bundle.get("subject") or {}
+    safe_name = _safe_filename(
+        str(subj.get("enterprise") or subj.get("keywords") or subj.get("matchKeyword") or subj.get("match_raw") or "企业分析")
+    )
+    docx_path = out_dir / f"云资产与技术栈分析专报_{safe_name}.docx"
+    xlsx_path = out_dir / f"云资产与技术栈台账_{safe_name}.xlsx"
     data_path = out_dir / "data.json"
-    if not any(d.get("kind") == "data_json" for d in deliverables):
-        deliverables.append({"kind": "data_json", "title": "结构化分析数据包", "path": str(data_path)})
+
+    # 1. Build Excel workbook (.xlsx)
+    build_cloud_workbook(bundle, xlsx_path)
+
+    # 2. Render ECharts SVGs strictly in memory (ZERO .html files on disk) and build institutional Word (.docx)
+    in_memory_html = render_cloud_topology_html(bundle)
+    build_cloud_docx(bundle, docx_path, cockpit_html=in_memory_html)
+
+    # 3. Write structured data.json & fresh data_insights
+    deliverables: List[Dict[str, str]] = [
+        {"kind": "docx", "title": "云资产与技术栈分析专报（Word）", "path": str(docx_path)},
+        {"kind": "xlsx", "title": "云资产与技术栈台账（Excel）", "path": str(xlsx_path)},
+        {"kind": "data_json", "title": "结构化分析数据包", "path": str(data_path)},
+    ]
     bundle["deliverables"] = deliverables
+    from data_insights_engine import build_data_insights as _build_di
+
+    bundle["data_insights"] = _build_di(bundle)
     data_path.write_text(json_dumps(bundle, pretty=True), encoding="utf-8")
+
+    # 4. Apply institutional Word layout flow (injects colored one-sentence 「数据洞察」 before Chapter 1)
+    from report_layout_flow import apply_institutional_docx_flow as _apply_docx_flow
+
+    _apply_docx_flow(docx_path, bundle)
+
+    # Final safeguard: ensure zero retired files exist on disk
+    _purge_retired_files(out_dir)
+
+    from workbook_metric_sheet import add_workbook_metrics
+    add_workbook_metrics(deliverables, bundle, sanitize_scope_copy=sanitize_scope_copy)
+
+    from workbook_style import style_deliverables
+    style_deliverables(deliverables, bundle)
 
     gate = verify_directory(out_dir)
     return {
@@ -168,11 +282,13 @@ def compile_deliverables(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="V2 Step 2: Compile data.json (+ optional ai_insights.json) into flagship deliverables.")
+    parser = argparse.ArgumentParser(
+        description="V3 Step 2: Compile data.json (+ optional ai_insights.json) into final Word (.docx) + Excel (.xlsx) + data.json deliverables."
+    )
     parser.add_argument("--input", required=True, help="Input data.json path")
     parser.add_argument("--insights", help="Optional ai_insights.json from host AI agent")
     parser.add_argument("--output-dir", required=True, help="Output directory")
-    parser.add_argument("--pdf", action="store_true", help="Also export publication-grade A4 PDF from the Flagship HTML")
+    parser.add_argument("--pdf", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
 
     payload = json.loads(pathlib.Path(args.input).expanduser().resolve().read_text(encoding="utf-8"))

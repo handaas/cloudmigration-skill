@@ -17,12 +17,19 @@ DOMAIN_REF_BASIS = '公开域名 ICP 备案与 IP 归属、云厂商使用占比
 BRIEF_PREFIX = '上云技术栈速报'
 LAYOUT_MODE = 'standard'
 
-DOMAIN_GLOSSARY: List[Tuple[str, str]] = [('云厂商消费占比（原精度）', '展示企业公有云/混合云厂商分布结构，严格保留公开登记原始比例精度，识别单云锁定或多云灾备架构。'), ('单云锁定与迁云窗口', '当核心业务高度集中于单一云商且伴随大额 IT 扩容招标时，代表潜在的多云容灾或替代切入机会。'), ('SSL 证书链效期预警', '扫描公开站点 SSL 证书到期时间与签发机构，识别已过期或临期证书暴露的安全运维短板。'), ('公网 IP 与资产暴露面', '聚合备案域名解析的公网 IP 与移动 App 矩阵，刻画企业数字化触点规模与安全防护面。'), ('IT 招投标交叉印证', '结合企业近期 IT/云服务/信创招标公告，验证其数字化预算方向与国产化替代节奏。'), ('私有云与内网边界', '仅覆盖公网可观测云资产与备案系统，企业内网私有云及离线生产系统需结合技术交流确认。')]
+DOMAIN_GLOSSARY: List[Tuple[str, str]] = [
+    ('云厂商支出占比', '按公开登记原值展示。架构分层（运营商/IDC、公有云、CDN）小计基于原始数值汇总计算并标注「约/推算」。'),
+    ('运营商/IDC 与公有云分层', '区分传统电信运营商机房/专线（中国电信/中国联通/中国移动/电讯盈科等）、公有云厂商（阿里云/腾讯云/华为云/百度云等）及 CDN 边缘服务商，用于判断混合云迁移空间与单云集中度。'),
+    ('SSL/TLS 证书链效期预警', '核查企业核心业务域名终端证书与中间 CA 签发链，重点标记已过期或 30 天内到期证书，提示提前续签与边缘节点同步。'),
+    ('公网 IP 归属与 CNAME 路由', '综合企业域名解析记录与 BGP/ASN 归属信息，按唯一 IP 统计云商/运营商与机房城市分布，并结合 CNAME 链路识别 CDN、GTM 全局流量调度及海外业务节点。'),
+    ('招投标角色区分与拟建项目', '明确区分「招标（企业甲方自采）」与「中标（企业对外交付项目）」，避免将软件/AI 企业的销售中标误判为自身云采购预算；同步结合拟在建研发立项判断算力扩容动向。'),
+    ('公网可观测边界', '仅覆盖公网可观测云资产、ICP 备案域名、公网 IP、移动应用及公开招采公告；企业内网私有云及未公开离线系统需结合技术沟通核实。'),
+]
 
 _LEGACY_COPY_REPLACEMENTS: Tuple[Tuple[str, str], ...] = (
     (
         "明细含未完整采集的来源，数量与范围详见查询口径；不能据此推断总体。",
-        "明细部分展示按分页范围获取的近期核心样本，具体覆盖条数与统计口径详见「口径与边界」。",
+        "明细选自本次查阅的记录，具体条数和统计范围见“口径与边界”。",
     ),
     ("；不能据此推断总体。", "。"),
     ("不能据此推断总体。", ""),
@@ -92,9 +99,9 @@ _SKILL_META_PATTERNS = (
     (re.compile(r"本\s*Skill\s*绝不", re.I), "本报告不"),
     (re.compile(r"，?如需可联动专项\s*Skill", re.I), "，可按需开展专项核查"),
     (re.compile(r"[，,]?\s*建议\s*--max-pages\s*\d+\s*扩样", re.I), "，建议扩大样本覆盖范围"),
-    (re.compile(r"[，,]?\s*建议(?:扩大[^\n，。；]{0,10}至)?\s*--max-pages\s*\d+", re.I), "，建议扩大分页采样范围"),
+    (re.compile(r"[，,]?\s*建议(?:扩大[^\n，。；]{0,10}至)?\s*--max-pages\s*\d+", re.I), "，建议按需补充核验"),
     (re.compile(r"[（(]--max-pages\s*\d+[）)]", re.I), ""),
-    (re.compile(r"(?:可提高|请使用|可通过)\s*--max-pages(?:\s*\d+|\s*参数)?(?:\s*或更高预算)?(?:\s*扩展)?", re.I), "可扩大分页采样范围"),
+    (re.compile(r"(?:可提高|请使用|可通过)\s*--max-pages(?:\s*\d+|\s*参数)?(?:\s*或更高预算)?(?:\s*扩展)?", re.I), "可按需补充核验"),
     (re.compile(r"--max-pages(?:\s*\d+)?", re.I), "分页采样范围"),
     (re.compile(r"（(?:招投标市场关键词检索模式|企业主体全维度分析模式)）"), ""),
 )
@@ -233,7 +240,8 @@ def _extract_exec_cards(payload: Mapping[str, Any]) -> List[Dict[str, str]]:
         feat = re.sub(r"^\[[^\]]+\]\s*", "", sanitize_scope_copy(ins.get("feature") or "").strip())
         ev = sanitize_scope_copy(ins.get("evidence") or "").strip()
         interp = sanitize_scope_copy(ins.get("interpretation") or "").strip()
-        body = f"{ev}；{interp}" if (ev and interp and ev not in interp) else (interp or ev)
+        ev_clean = ev.rstrip("。；; ")
+        body = f"{ev_clean}；{interp}" if (ev_clean and interp and ev_clean not in interp) else (interp or ev)
         if not body:
             continue
         if any(
@@ -258,7 +266,7 @@ def _extract_exec_cards(payload: Mapping[str, Any]) -> List[Dict[str, str]]:
         ano_c = hyg.get("anomaly_count") or len(hyg.get("anomalies") or [])
         h_body = str(hyg.get("summary_text") or "").strip()
         if not h_body:
-            h_body = f"本次共核查原始记录 {raw_c} 条，清洗可用 {cln_c} 条，去重 {ded_c} 条，标记异常/风险字段 {ano_c} 处，已按统一口径完成数据预处理。"
+            h_body = f"原始记录 {raw_c} 条，其中重复记录 {ded_c} 条。整理后可用 {cln_c} 条，另有 {ano_c} 处需核实。"
         cards.append({"tone": "accent", "tag": "数据核查结论", "title": "数据清洁度与异常处置", "body": h_body})
 
     return cards[:4]
@@ -294,17 +302,17 @@ def _extract_caliber(payload: Mapping[str, Any]) -> Dict[str, Any]:
         ref = DOMAIN_REF_BASIS
 
     attn_points = [
-        "公开性边界：本交付物基于公开可查的权威登记、公示与统计平台数据形成，未公开的线下协议、内部台账及涉密记录不在覆盖范围内，公开渠道亦存在一定更新时滞。",
-        "统计口径分层：全量历史统计/聚合维度与本次分页抽样明细分层呈现，阅读时请按「全量趋势看总体、近期样本看特征」对照使用；如需扩展明细深度，可按需扩大分页采样范围。",
-        "数值与空值口径：比例、金额与持股数值均保留接口原始精度；“-”代表公开渠道未披露该字段，“0”代表经核查确认的真实零值。",
-        "适用场景：报告结论与关联线索服务于商业研判、尽调初筛与合规排查，涉及重大授信、签约或合规事项请结合原件凭证与现场核查进一步确认。",
+        "资料范围：报告采用公开登记、公告和统计资料。未公开的协议及内部台账不在本次查阅范围内，部分公示可能晚于实际变更。",
+        "统计范围：汇总数字按来源公布的范围列示。明细只反映本次查阅的记录，条数可能少于汇总数。",
+        "云厂商支出占比按公开登记原值展示。“-”代表公开渠道未披露该字段，“0”代表经核查确认的真实零值。",
+        "使用建议：签约或授信前，请核对相关凭证原件及最新变更情况。",
     ]
     return {
         "target": target,
         "data_scope": scope,
         "reference_basis": ref,
         "attention_points": attn_points,
-        "attention_text": " ".join(f"{i}. {pt}" for i, pt in enumerate(attn_points, start=1)),
+        "attention_text": "\n".join(f"{i}. {pt}" for i, pt in enumerate(attn_points, start=1)),
     }
 
 
@@ -535,6 +543,10 @@ def _render_top_v2_blocks(payload: Mapping[str, Any]) -> Tuple[str, str]:
         f'<div class="bv-attn-item"><span class="bv-attn-num">{i:02d}</span><span>{highlight_conclusion_html(pt)}</span></div>'
         for i, pt in enumerate(cal["attention_points"], start=1)
     )
+    attn_block_html = (
+        f'<div class="bv-cal-attn"><div class="bv-cal-k">需要注意的点</div><div class="bv-attn-grid">{attn_cards}</div></div>'
+        if attn_cards else ''
+    )
     cal_html = (
         '<section class="v2-sec" id="v2-caliber">'
         '<div class="bv-sec-head"><div>'
@@ -546,7 +558,7 @@ def _render_top_v2_blocks(payload: Mapping[str, Any]) -> Tuple[str, str]:
         f'<div class="bv-cal-box"><div class="bv-cal-k">数据范围</div><div class="bv-cal-v">{highlight_conclusion_html(cal["data_scope"])}</div></div>'
         f'<div class="bv-cal-box ref"><div class="bv-cal-k">参考依据</div><div class="bv-cal-v">{highlight_conclusion_html(cal["reference_basis"])}</div></div>'
         '</div>'
-        f'<div class="bv-cal-attn"><div class="bv-cal-k">需要注意的点</div><div class="bv-attn-grid">{attn_cards}</div></div>'
+        f'{attn_block_html}'
         '</div></section>'
     )
 
@@ -594,6 +606,14 @@ def _render_top_v2_blocks(payload: Mapping[str, Any]) -> Tuple[str, str]:
     return exec_html + cal_html + issues_html, bottom_html
 
 
+
+def _apply_flow_safe(_d: str, _payload: Mapping[str, Any]) -> str:
+    try:
+        from report_layout_flow import apply_institutional_html_flow as _af
+        return _af(_d, _payload, fallback_glossary=DOMAIN_GLOSSARY)
+    except Exception:
+        return _d
+
 def enhance_flagship_html(raw_html: str, payload: Mapping[str, Any]) -> str:
     """Upgrade domain HTML into a V2 Flagship Dual-Mode HTML (Interactive + A4 Print/PDF)."""
     def _sanitize_html_visible(src: str) -> str:
@@ -603,7 +623,7 @@ def enhance_flagship_html(raw_html: str, payload: Mapping[str, Any]) -> str:
         return "".join(parts)
     doc = _sanitize_html_visible(raw_html)
     if 'id="v2-exec"' in doc:
-        return doc
+        return _apply_flow_safe(doc, payload)
 
     top_blocks, bottom_blocks = _render_top_v2_blocks(payload)
     quicknav = (
@@ -633,7 +653,7 @@ def enhance_flagship_html(raw_html: str, payload: Mapping[str, Any]) -> str:
             doc = doc[:idx] + v2_bundle + "\n" + doc[idx:]
         elif "</body>" in doc:
             doc = doc.replace("</body>", v2_bundle + "\n</body>", 1)
-        return doc
+        return _apply_flow_safe(doc, payload)
 
     m_main = re.search(r"<(?:main|div)\s+[^>]*class=[\"'][^\"']*wrap[^\"']*[\"'][^>]*>", doc)
     if m_main:
@@ -656,13 +676,25 @@ def enhance_flagship_html(raw_html: str, payload: Mapping[str, Any]) -> str:
         if "</body>" in doc:
             doc = doc.replace("</body>", wrapped_bot + "\n</body>", 1)
 
-    return doc
+    try:
+        from report_layout_flow import apply_institutional_html_flow as _apply_flow
+        doc = _apply_flow(doc, payload, fallback_glossary=DOMAIN_GLOSSARY)
+    except Exception:
+        pass
+    return _apply_flow_safe(doc, payload)
 
 
 def render_domain_brief_md(payload: Mapping[str, Any]) -> str:
     """Render an IM/WeCom/Feishu-ready V2 Decision Brief Markdown with highlighted conclusions."""
     subj = payload.get("subject") or {}
     ds = payload.get("data_source") or {}
+    core = payload.get("core_analysis") or {}
+    ca = core.get("cloud_asset") if isinstance(core.get("cloud_asset"), Mapping) else {}
+    forensics = core.get("cloud_forensics") if isinstance(core.get("cloud_forensics"), Mapping) else {}
+    enabled = ds.get("enabled_modules") if isinstance(ds.get("enabled_modules"), Mapping) else {}
+    ext_on = bool(enabled.get("extended_enabled", True))
+    deep_on = bool(enabled.get("deep_probe_enabled", False))
+
     target = str(subj.get("enterprise") or subj.get("keywords") or subj.get("matchKeyword") or subj.get("match_raw") or DOMAIN_NAME)
     cal = _extract_caliber(payload)
     cards = _extract_exec_cards(payload)
@@ -683,18 +715,104 @@ def render_domain_brief_md(payload: Mapping[str, Any]) -> str:
         "",
         f"- **数据范围**：{highlight_conclusion_markdown(cal['data_scope'])}",
         f"- **参考依据**：{cal['reference_basis']}",
-        f"- **需要注意的点**：{cal['attention_text']}",
+        *([f"- **需要注意的点**：{cal['attention_text']}"] if cal.get("attention_text") and str(cal.get("attention_text")).strip() not in ("", "-", "无", "暂无") else []),
         "",
     ])
 
-    if metrics:
-        lines.extend(["## 三、核心量化指标一览", "", "| 指标 | 数值 | 口径说明 |", "| --- | --- | --- |"])
-        for m in metrics[:12]:
+    # Cloud architecture layer summary + key metrics
+    layers = [x for x in (ca.get("architecture_layers") or []) if isinstance(x, Mapping)]
+    kpis = [k for k in (ca.get("kpis") or []) if isinstance(k, Mapping)]
+    lines.extend(["## 三、核心量化指标与云架构分层", ""])
+    if layers:
+        lines.append("### 架构分层结构（基于公开原始占比汇总推算）")
+        lines.append("")
+        lines.append("| 架构分层 | 涉及服务商数 | 占比汇总（推算） | 主要服务商 |")
+        lines.append("| --- | ---: | --- | --- |")
+        for ly in layers:
+            lines.append(f"| **{ly.get('layer', '-')}** | {ly.get('vendor_count', 0)} | `{ly.get('share_display', '-')}` | {ly.get('vendors_display', '-')} |")
+        lines.append("")
+
+    if kpis or metrics:
+        lines.extend(["### 核心资产指标", "", "| 指标 | 数值 | 说明 |", "| --- | --- | --- |"])
+        seen_lbl: set[str] = set()
+        for m in kpis:
             lbl = str(m.get("label") or "-").replace("|", "\\|")
+            val = str(m.get("value") or "-").replace("|", "\\|")
+            hint = sanitize_scope_copy(m.get("hint") or "-").replace("|", "\\|")
+            seen_lbl.add(lbl)
+            lines.append(f"| **{lbl}** | `{val}` | {hint} |")
+        for m in metrics[:10]:
+            lbl = str(m.get("label") or "-").replace("|", "\\|")
+            if lbl in seen_lbl:
+                continue
             val = str(m.get("value") or "-").replace("|", "\\|")
             hint = sanitize_scope_copy(m.get("hint") or "-").replace("|", "\\|")
             lines.append(f"| **{lbl}** | `{val}` | {hint} |")
         lines.append("")
+
+    # Concrete SSL / IT Bidding / Planned Project leads
+    extra_notes: List[str] = []
+    if ext_on:
+        live_ip = ca.get("live_ip_summary") if isinstance(ca.get("live_ip_summary"), Mapping) else {}
+        isp_dist = [x for x in (ca.get("ip_isp_dist") or []) if isinstance(x, Mapping)]
+        ip_u_cnt = len(ca.get("ip_unique_rows") or [])
+        if ip_u_cnt > 0:
+            isp_str = "、".join(f"{x['name']} {x['count']} 个" for x in isp_dist[:6])
+            ov_list = list(live_ip.get("overseas_clues") or []) if live_ip.get("probed") else []
+            if ov_list:
+                ov_items = "；".join(
+                    f"`{x.get('host')} → {x.get('cname')}`（{x.get('region')}）"
+                    for x in ov_list[:3]
+                )
+                ov_bit = f"；海外节点：{ov_items}"
+            else:
+                ov_bit = ""
+            extra_notes.append(
+                f"- **公网 IP 与云商归属**：共识别唯一公网 IP **{ip_u_cnt} 个**（覆盖 {len(ca.get('ip_region_dist') or [])} 城），归属为{isp_str}{ov_bit}。"
+            )
+        ssl_sum = ca.get("ssl_summary") if isinstance(ca.get("ssl_summary"), Mapping) else {}
+        near = ssl_sum.get("nearest_expiry") if isinstance(ssl_sum.get("nearest_expiry"), Mapping) else None
+        if near and near.get("days_left") is not None:
+            dl = int(near.get("days_left"))
+            if dl < 0:
+                extra_notes.append(
+                    f"- **SSL 证书效期告警**：`{near.get('common_name')}`（站点 `{near.get('site_domain')}`）已于 **{near.get('valid_to')}** 过期（已过期 **{abs(dl)} 天**）。"
+                )
+            else:
+                extra_notes.append(
+                    f"- **SSL 证书最近到期**：`{near.get('common_name')}`（站点 `{near.get('site_domain')}`）将于 **{near.get('valid_to')}** 到期（余 **{dl} 天**）。"
+                )
+        apps = [a for a in (ca.get("app_rows") or []) if isinstance(a, Mapping)][:5]
+        if apps:
+            app_bits = "、".join(f"{a.get('app_name')}（{a.get('download_display')}）" if a.get("download_display") not in (None, "", "-") else str(a.get("app_name")) for a in apps)
+            extra_notes.append(f"- **头部移动应用**：{app_bits}。")
+    if deep_on:
+        it_bids = [b for b in (forensics.get("it_bid_records") or []) if isinstance(b, Mapping)]
+        bid_sum = forensics.get("bid_summary") if isinstance(forensics.get("bid_summary"), Mapping) else {}
+        if it_bids or bid_sum.get("it_bid_count"):
+            tot_hit = int(bid_sum.get("it_bid_count") or len(it_bids))
+            buy_n = int(bid_sum.get("it_buy_count") if "it_buy_count" in bid_sum else sum(1 for b in it_bids if str(b.get("role", "")).startswith("招标")))
+            win_n = int(bid_sum.get("it_win_count") if "it_win_count" in bid_sum else sum(1 for b in it_bids if str(b.get("role", "")).startswith("中标（")))
+            cand_n = int(bid_sum.get("it_cand_count") if "it_cand_count" in bid_sum else sum(1 for b in it_bids if str(b.get("role", "")).startswith("中标候选")))
+            oth_n = int(bid_sum.get("it_other_count") if "it_other_count" in bid_sum else max(0, tot_hit - buy_n - win_n - cand_n))
+            r_bits = [f"自采招标 {buy_n} 条", f"对外中标 {win_n} 条"]
+            if cand_n:
+                r_bits.append(f"中标候选 {cand_n} 条")
+            if oth_n:
+                r_bits.append(f"其他 {oth_n} 条")
+            top_b = "；".join(
+                f"[{b.get('date')}] {b.get('title')}（{str(b.get('role') or '-').replace('（', '·').replace('）', '')}）"
+                for b in it_bids[:3]
+            )
+            extra_notes.append(f"- **IT/云招投标线索**（命中 {tot_hit} 条：{' / '.join(r_bits)}）：{top_b}。")
+        plans = [p for p in (forensics.get("planned_records") or []) if isinstance(p, Mapping)]
+        if plans:
+            plan_up = bid_sum.get("planned_total_upstream")
+            p_lbl = f"全量 {len(plans)} 条" if (plan_up and len(plans) >= int(plan_up)) else f"共 {len(plans)} 条"
+            top_p = "；".join(f"[{p.get('approval_time')}] {p.get('title')}" for p in plans[:3])
+            extra_notes.append(f"- **近期拟在建研发/算力项目**（{p_lbl}）：{top_p}。")
+    if extra_notes:
+        lines.extend(["### 关键公网资产与业务动向速览", "", *extra_notes, ""])
 
     lines.extend([
         "## 四、数据问题发现以及处理方式",
@@ -709,7 +827,7 @@ def render_domain_brief_md(payload: Mapping[str, Any]) -> str:
     lines.extend([
         "",
         "---",
-        f"注：完整交互式筛选看板、图表与可编辑表格请查看同目录 `.html`、`.pdf` 与 `.xlsx`/`.docx`/`.pptx` 文件（生成时间：{str(ds.get('generated_at') or '')[:10] or '-'}）。",
+        f"注：完整交互式筛选看板、离线图表与可编辑多工作表台账请查看同目录 `.html`、`.pdf` 与 `.xlsx` 文件（生成时间：{str(ds.get('generated_at') or '')[:10] or '-'}）。",
     ])
     return "\n".join(lines).rstrip() + "\n"
 
@@ -724,13 +842,19 @@ def cockpit_html_to_pdf(html_str: str, pdf_path: pathlib.Path) -> pathlib.Path:
     try:
         from playwright.sync_api import sync_playwright
         with sync_playwright() as p:
-            try:
-                browser = p.chromium.launch(channel="chrome", headless=True)
-            except Exception:
+            browser = None
+            for _lkw in ({"headless": True}, {"channel": "chrome", "headless": True}, {"channel": "msedge", "headless": True}):
+                try:
+                    browser = p.chromium.launch(**_lkw)
+                    break
+                except Exception:
+                    continue
+            if browser is None:
                 browser = p.chromium.launch(headless=True)
             page = browser.new_page(viewport={"width": 1240, "height": 900})
             page.goto(f"file://{tmp_path.resolve()}", wait_until="load")
             page.wait_for_timeout(450)
+            page.evaluate("document.querySelectorAll('details.v2-appendix-details').forEach(function(d){ d.open = true; })")
             page.pdf(
                 path=str(pdf_path),
                 format="A4",

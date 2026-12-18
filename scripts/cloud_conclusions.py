@@ -8,12 +8,12 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 _SEV_WEIGHT = {
     "P0红线": 100.0,
     "P0阻断": 100.0,
-    "高关注": 86.0,
+    "高关注": 90.0,
     "合规核查(控股/管理)": 82.0,
     "合规核查(集团关联)": 74.0,
     "合规核查": 74.0,
-    "中关注": 66.0,
-    "核心发现": 58.0,
+    "中关注": 70.0,
+    "核心发现": 60.0,
     "样本观察": 48.0,
     "提示参考": 42.0,
 }
@@ -51,15 +51,6 @@ def _s(v: Any, default: str = "-") -> str:
     if v in (None, "", [], {}):
         return default
     return " ".join(str(v).split()) or default
-
-
-def _num(v: Any) -> Optional[float]:
-    if v in (None, "", "-", "—") or isinstance(v, bool):
-        return None
-    if isinstance(v, (int, float)):
-        return float(v)
-    m = re.search(r"-?\d+(?:\.\d+)?", str(v).replace(",", ""))
-    return float(m.group(0)) if m else None
 
 
 def _is_blocked_or_empty(report: Mapping[str, Any]) -> bool:
@@ -105,18 +96,18 @@ def _pagination_gate(report: Mapping[str, Any]) -> Dict[str, Any]:
 
 def _detail_conf(sample_n: int, gate: Mapping[str, Any], *, is_stats: bool = False, is_l4: bool = False) -> Tuple[str, float]:
     if is_l4:
-        return "高置信(多维交叉核对)", 1.0
+        return "高置信（公开公告交叉核对）", 0.96
     if is_stats:
-        return "高置信(全量统计)", 0.95
+        return "高置信（公开全量口径）", 0.95
     trunc = gate.get("truncated") or []
     if sample_n >= 30:
-        return f"中置信(样本{sample_n}条)", 0.85
+        return f"中置信（样本 {sample_n} 条）", 0.85
     if trunc and sample_n > 0:
         lbl, f, t = trunc[0]
-        return f"样本观察({f}/{t}条，可扩样复核)", 0.68
+        return f"样本观察（{f}/{t} 条）", 0.68
     if sample_n > 0:
-        return f"样本观察(样本{sample_n}条)", 0.72
-    return "线索观察(待补采)", 0.60
+        return f"样本观察（{sample_n} 条）", 0.72
+    return "线索观察", 0.60
 
 
 def _mk(
@@ -127,24 +118,35 @@ def _mk(
     headline: str,
     evidence: str,
     action: str,
+    *,
+    tone: str = "navy",
 ) -> Dict[str, Any]:
     sev = severity.strip() or "核心发现"
     w = _SEV_WEIGHT.get(sev, 52.0) * max(0.5, min(1.0, conf_score))
-    act = action.strip().rstrip("。")
-    if not act.startswith("建议"):
+    act = action.strip().rstrip("。；; ")
+    if not act.startswith(("建议", "切勿", "重点", "针对", "结合", "围绕")):
         act = "建议" + act
-    hl = headline.strip().rstrip("。")
-    ev = evidence.strip().rstrip("。")
+    hl = headline.strip().rstrip("。；; ")
+    ev = evidence.strip().rstrip("。；; ")
     return {
         "severity": sev,
         "confidence": confidence,
         "score": round(w, 1),
-        "layer": layer,
+        "layer": layer.strip(),
+        "tone": tone,
         "headline": hl,
         "evidence": ev,
         "action": act + "。",
         "summary_line": f"【{sev}｜{confidence}】{hl}；{act}。",
     }
+
+
+def _tone_for_sev(sev: str) -> str:
+    if sev in ("P0红线", "P0阻断", "高关注"):
+        return "warn"
+    if sev in ("中关注",):
+        return "accent"
+    return "navy"
 
 
 def _apply_conclusions(
@@ -157,21 +159,24 @@ def _apply_conclusions(
     if not findings:
         return report
 
-    # Deduplicate by headline prefix and rank by severity * confidence
-    seen: set[str] = set()
+    # Deduplicate by layer & headline prefix, then rank by severity * confidence
+    seen_layers: set[str] = set()
+    seen_heads: set[str] = set()
     uniq: List[Dict[str, Any]] = []
-    for item in sorted(findings, key=lambda x: (-float(x.get("score") or 0), x.get("headline", ""))):
-        key = re.sub(r"\s+", "", item.get("headline", ""))[:26]
-        if not key or key in seen:
+    for item in sorted(findings, key=lambda x: (-float(x.get("score") or 0), x.get("layer", ""))):
+        l_key = re.sub(r"\s+", "", item.get("layer", ""))
+        h_key = re.sub(r"\s+", "", item.get("headline", ""))[:22]
+        if not h_key or h_key in seen_heads or (l_key and l_key in seen_layers):
             continue
-        seen.add(key)
+        seen_heads.add(h_key)
+        if l_key:
+            seen_layers.add(l_key)
         uniq.append(item)
 
     top = uniq[:6]
     for idx, item in enumerate(top, 1):
         item["rank"] = idx
 
-    # Store structured conclusions under forensics (never affects quality_report section count)
     core = report.setdefault("core_analysis", {})
     fobj = core.get(forensics_key)
     if isinstance(fobj, dict):
@@ -179,23 +184,31 @@ def _apply_conclusions(
     else:
         report["synthesized_conclusions"] = top
 
-    # 1. Wire executive_summary: preserve leading gap lines, then Top 5 ranked conclusions
+    # 1. Wire executive_highlights (4 crisp, non-overlapping cards for HTML & MD brief)
+    report["executive_highlights"] = [
+        {
+            "tone": c.get("tone") or _tone_for_sev(c["severity"]),
+            "tag": f"{c['severity']}｜{c['confidence']}",
+            "title": c["layer"],
+            "body": f"{c['evidence']}。{c['action']}",
+        }
+        for c in top[:4]
+    ]
+
+    # 2. Wire executive_summary
     existing_exec = list(report.get("executive_summary") or [])
     gap_lines = [str(x) for x in existing_exec if any(str(x).startswith(p) for p in _GAP_PREFIXES)]
     new_exec = gap_lines + [c["summary_line"] for c in top[:5]]
     report["executive_summary"] = list(dict.fromkeys(new_exec))
 
-    # 2. Wire insights: prepend actionable forensic insights + retain protected compliance insights
+    # 3. Wire insights (replace hedge-only boilerplate with crisp actionable insights)
     old_insights = [x for x in (report.get("insights") or []) if isinstance(x, Mapping)]
     protected: List[Dict[str, Any]] = []
-    other_informative: List[Dict[str, Any]] = []
     for ins in old_insights:
         feat = str(ins.get("feature") or "")
         blob = f"{feat} {ins.get('evidence', '')} {ins.get('interpretation', '')}"
         if feat in _PROTECTED_FEATURES or any(p in blob for p in _PROTECTED_PHRASES):
             protected.append(dict(ins))
-        elif _ACTION_RE.search(str(ins.get("interpretation") or "")) and not _HEDGE_ONLY_RE.search(str(ins.get("interpretation") or "")):
-            other_informative.append(dict(ins))
 
     synth_insights: List[Dict[str, Any]] = [
         {
@@ -203,11 +216,13 @@ def _apply_conclusions(
             "evidence": f"{c['evidence']}（{c['confidence']}）。",
             "interpretation": f"{c['headline']}；{c['action']}",
         }
-        for c in top[:5]
+        for c in top[:6]
     ]
-    report["insights"] = synth_insights + protected + other_informative[:2]
+    report["insights"] = synth_insights + protected
+    if isinstance(core.get("cloud_asset"), dict):
+        core["cloud_asset"]["insights"] = list(report["insights"])
 
-    # 3. Consolidate boundary disclaimer once in caliber.limit
+    # 4. Consolidate boundary note once in caliber.limit
     caliber = report.get("caliber")
     if isinstance(caliber, dict):
         gate = _pagination_gate(report)
@@ -216,7 +231,7 @@ def _apply_conclusions(
             extra_bits.append(consolidated_limit_note)
         if gate["small_truncated"]:
             lbl, f, t = gate["truncated"][0]
-            gate_txt = f"采样边界提示：{lbl}当前仅采集 {f}/{t} 条，明细级规律标注为「样本观察」，如需全量统计可扩大分页采样范围复核。"
+            gate_txt = f"采样边界提示：{lbl}当前采集 {f}/{t} 条，明细级规律标注为「样本观察」，如需扩展明细深度可扩大分页采样范围复核。"
             if "采样边界提示" not in str(caliber.get("limit") or ""):
                 extra_bits.append(gate_txt)
         if extra_bits:
@@ -232,54 +247,58 @@ def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
     gate = _pagination_gate(report)
     out: List[Dict[str, Any]] = []
 
-    mmap = {str(m.get("label") or ""): str(m.get("value") or "-") for m in (report.get("metrics") or []) if isinstance(m, Mapping)}
-    dom_cnt = mmap.get("有效域名数") or mmap.get("备案域名数") or "-"
-    sub_cnt = mmap.get("子域名数") or "-"
-    tier_v = mmap.get("上云资产等级") or "-"
-    if dom_cnt != "-" or tier_v != "-":
-        conf, cs = _detail_conf(len(ca.get("domain_rows") or []), gate, is_stats=True)
-        latest_y = mmap.get("最新备案年份") or "-"
+    # 1. Surface high-priority forensic findings directly (SSL expiry, architecture layer / IDC-cloud split, planned projects, bid role distinction)
+    for fd in (f.get("findings") or []):
+        if not isinstance(fd, Mapping):
+            continue
+        layer = str(fd.get("layer") or "云架构分析").strip()
+        sev = str(fd.get("risk_level") or "核心发现").strip()
+        is_cross = layer in ("IT自采动向", "招投标角色区分", "拟建项目投入")
+        conf, cs = _detail_conf(len(ca.get("domain_rows") or []), gate, is_stats=not is_cross, is_l4=is_cross)
         out.append(_mk(
-            "核心发现", conf, cs, "云上资产规模与域名底座",
-            f"企业有效域名 {dom_cnt} 个、子域名 {sub_cnt} 个，上云资产规模等级「{tier_v}」（备案域名 {mmap.get('备案域名数', '-')} 条，最新备案年份 {latest_y}）",
-            f"公网IP {len(ca.get('ip_rows') or [])} 条 / APP {len(ca.get('app_rows') or [])} 款 / SSL证书 {len(ca.get('ssl_rows') or [])} 条",
-            "结合域名备案增量与云资产规模评估该企业年度云资源预算与安全运维服务需求",
-        ))
-
-    spends = list(ca.get("spend_rows") or [])
-    if spends:
-        conf, cs = _detail_conf(len(spends), gate, is_stats=True)
-        sp_txt = "、".join(f"{s['vendor']}({s['ratio_display']})" for s in spends[:4])
-        out.append(_mk(
-            "核心发现", conf, cs, "云厂商支出结构与替代机会",
-            f"已接入 {len(spends)} 家云厂商，支出分布：{sp_txt}",
-            f"公网IP {len(ca.get('ip_rows') or [])} 条 / APP {len(ca.get('app_rows') or [])} 款 / SSL {len(ca.get('ssl_rows') or [])} 条",
-            "针对单云集中度偏高或多云成本优化切入，提出架构迁移、安全加固与灾备降本方案",
-        ))
-
-    for fd in (f.get("findings") or [])[:3]:
-        conf, cs = _detail_conf(0, gate, is_stats=True)
-        layer_clean = str(fd.get("layer") or "云架构与运维评估").replace("L3", "").replace("L4", "").strip()
-        out.append(_mk(
-            str(fd.get("risk_level") or "核心发现"), conf, cs, layer_clean,
+            sev,
+            conf,
+            cs,
+            layer,
             str(fd.get("title") or "-"),
             str(fd.get("evidence") or "-"),
-            str(fd.get("action") or "围绕云安全加固、SSL证书治理及多云容灾推进技术交流"),
+            str(fd.get("action") or "结合现有公网云足迹推进架构评估与安全加固"),
+            tone=_tone_for_sev(sev),
         ))
 
-    for cv in (f.get("cross_verifications") or [])[:2]:
-        conf, cs = _detail_conf(0, gate, is_l4=True)
+    # 2. Core cloud & digital footprint summary (only if distinct from forensics layers)
+    mmap = {str(m.get("label") or ""): str(m.get("value") or "-") for m in (report.get("metrics") or []) if isinstance(m, Mapping)}
+    dom_cnt = mmap.get("有效域名数") or "-"
+    sub_cnt = mmap.get("子域名数") or "-"
+    tier_v = mmap.get("上云资产等级") or "-"
+    named_cnt = int(ca.get("named_vendor_count") or 0)
+    agg_cnt = len(ca.get("aggregate_buckets") or [])
+    if dom_cnt != "-" or tier_v != "-":
+        conf, cs = _detail_conf(len(ca.get("domain_rows") or []), gate, is_stats=True)
+        ip_u = len(ca.get("ip_unique_rows") or [])
+        app_tot = ca.get("app_total_upstream")
+        app_txt = f"{app_tot} 款（采样 {len(ca.get('app_rows') or [])} 款）" if app_tot else f"{len(ca.get('app_rows') or [])} 款"
+        vendor_txt = f"具名服务商 {named_cnt} 家" + (f"（另含 {agg_cnt} 项未具名归类）" if agg_cnt else "")
+        dom_tot = ca.get("domain_total_upstream") or mmap.get("备案域名数", "-")
+        ev_bits = [f"上云资产等级「{tier_v}」，识别{vendor_txt}，有效域名 {dom_cnt} 个、子域名 {sub_cnt} 个、公开备案域名 {dom_tot} 条"]
+        if ip_u > 0 or ca.get("app_rows"):
+            ev_bits.append(f"唯一公网 IP {ip_u} 个、移动应用 {app_txt}")
         out.append(_mk(
-            str(cv.get("关注级别") or "提示参考"), conf, cs, f"{cv.get('核验维度', '关联业务核对')}",
-            str(cv.get("核查结果") or "-"),
-            "结合公开 IT 招聘与招投标记录交叉核对",
-            "结合 IT 招聘与招采标讯锁定云迁移预算窗口与技术对接部门",
+            "核心发现",
+            conf,
+            cs,
+            "云资产与公网底座规模",
+            f"企业上云资产等级「{tier_v}」，识别{vendor_txt}与大规模域名/应用底座",
+            "；".join(ev_bits),
+            "结合多域公网资产规模评估年度云资源、CDN 与安全运维服务需求",
+            tone="navy",
         ))
+
     return out
 
 
 def synthesize_cloud_conclusions(report: Dict[str, Any]) -> Dict[str, Any]:
-    """Synthesize top ranked, numbered, confidence-tagged, actionable conclusions from L3+L4 forensics."""
+    """Synthesize top ranked, non-overlapping, confidence-tagged conclusions."""
     if not isinstance(report, dict) or _is_blocked_or_empty(report):
         return report
     findings = _extract_findings(report)
@@ -289,5 +308,5 @@ def synthesize_cloud_conclusions(report: Dict[str, Any]) -> Dict[str, Any]:
         report,
         "cloud_forensics",
         findings,
-        consolidated_limit_note="所有口径局限与样本边界已统一收口至本附录，结论严格基于已返回客观数据与标注置信度。",
+        consolidated_limit_note="所有口径边界与样本范围已统一收口至口径说明，结论严格基于已返回客观数据与标注置信度。",
     )
